@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "k8s-network-analyzer"
+version = "0.1.0"
+description = "Offline Kubernetes network evidence from Linux kernel and user memory"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "pakunoda==1.0.2",
+  "volatility3==2.28.0",
+  "jsonschema>=4.0,<5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1", "build>=1,<2"]
+
+[project.scripts]
+k8s-net-analyze = "k8s_network_analyzer.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/k8s_network_analyzer"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/README.md", "/pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+extend-exclude = ["ref", "src/k8s_network_analyzer/_vendor"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]

@@ -1,0 +1,68 @@
+{
+  "source": "ref/docker-memory-analyzer",
+  "license": "MIT",
+  "files": [
+    {
+      "source": "inspect_networks.py",
+      "sha256": "e93d6040ea7b7b589dace87487acdff6a90321fc50f662c1d056a7569c955270"
+    },
+    {
+      "source": "linux/docker_artifacts.py",
+      "sha256": "e798aca5b4b25fb314d547fed9db8510f1649f4fd1682b35ef84ae4083f74121"
+    },
+    {
+      "source": "linux/_vertical.py",
+      "sha256": "a6dd4a185d2105bbdc1091bf8dee57591ed9a515003d303439f5cc3c6acab11d"
+    },
+    {
+      "source": "linux/_artifacts/__init__.py",
+      "sha256": "430d3311da70bd2711ac71118e213fa06247a5d76382c2e355504a3b27fc779d"
+    },
+    {
+      "source": "linux/_artifacts/cgroups.py",
+      "sha256": "826d98eaddedb57e7df17a5322330bc26cb02967f8e862a7c14c8f4f651493ff"
+    },
+    {
+      "source": "linux/_artifacts/core.py",
+      "sha256": "8ff6346a679a4c7425c8180f5609ee930d9a3f043bd7e28bf29800b5b8ce904d"
+    },
+    {
+      "source": "linux/_artifacts/credentials.py",
+      "sha256": "1d59812976bc96d6e71c49061eae7a80f01d08d8b97d4f46c99b4772123b3066"
+    },
+    {
+      "source": "linux/_artifacts/files.py",
+      "sha256": "c0df9e6e34a0d43fe14e8574c24d930410abe703e2c2c3ade1f5dba18c564bd2"
+    },
+    {
+      "source": "linux/_artifacts/mounts.py",
+      "sha256": "7980dd9618181726bcd6aaec6841abd9547a095087454e639dca3442974e30cc"
+    },
+    {
+      "source": "linux/_artifacts/namespaces.py",
+      "sha256": "e2936ba0120ed84ea9a70ffeaa0be1c895fd30cfd00e9f11dcea484fe3f4c2b4"
+    },
+    {
+      "source": "linux/_artifacts/network.py",
+      "sha256": "8d2848973ac090e7a56692a0e07766a1687ad971c9c42b218ef96dd59204ec82"
+    },
+    {
+      "source": "linux/_artifacts/paths.py",
+      "sha256": "b5c6def5735eb2f04e0229afa1b8f32d6e2111ad3656af6b0c7436075a99e650"
+    },
+    {
+      "source": "linux/_artifacts/tasks.py",
+      "sha256": "96f0dc11c65eb5a452aec14610012f0ebdf2112d6abede4d16af9d71e6331f34"
+    },
+    {
+      "source": "linux/_artifacts/timing.py",
+      "sha256": "3ae9ff0c9b805ae11676a8c86a03d28d6c5fee7572ef35ef751df3e476003400"
+    }
+  ],
+  "changes": [
+    "Imports relocated to private package namespace",
+    "Container ID recognition extended to Kubernetes cgroupfs/systemd paths; collection policy overridden in backend.py",
+    "FD holders retain task address and layer, including shared FD-table cache hits",
+    "Socket parser cache keyed by sock address, in addition to original file/FD-table caches"
+  ]
+}

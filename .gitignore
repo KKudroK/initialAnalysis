@@ -1,0 +1,19 @@
+.DS_Store
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+results/
+cache/
+.cache/
+
+# Local reference and verification material
+/ref/
+/tests/
+/AGENTS.md
+.coverage
+htmlcov/
