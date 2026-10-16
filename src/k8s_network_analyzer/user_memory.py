@@ -33,6 +33,7 @@ def manifest_sources(path: Path):
     metadata = {
         "path": str(path),
         "sha256": hashlib.sha256(data).hexdigest(),
+        "process_count": len(document["processes"]),
         **{
             key: document.get(key)
             for key in (

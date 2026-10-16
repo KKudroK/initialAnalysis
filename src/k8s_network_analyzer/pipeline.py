@@ -12,6 +12,7 @@ from .correlate import correlate
 from .identity import K8sContext
 from .io import AnalysisError, fingerprint, sha256, write_json
 from .normalize import normalize
+from .reporting import build_report
 from .symbols import generate_symbols
 from .user_memory import analyze_inputs
 
@@ -271,5 +272,18 @@ def analyze(
             for path in sorted(output.rglob("*"))
             if path.is_file() and "cache" not in path.relative_to(output).parts
         }
-        write_json(output / "report.json", report)
+        # Keep complete evidence and the internal API result; report.json is the Pod view.
+        details_path = output / "analysis-details.json"
+        write_json(details_path, report)
+        focused = build_report(report)
+        focused["artifacts"] = {
+            name: metadata
+            for name, metadata in report["artifacts"].items()
+            if name in {"kernel-evidence.json", "user-evidence.json"}
+        }
+        focused["artifacts"][details_path.name] = {
+            "sha256": sha256(details_path),
+            "size": details_path.stat().st_size,
+        }
+        write_json(output / "report.json", focused)
     return report, exit_code

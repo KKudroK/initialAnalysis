@@ -42,16 +42,37 @@ k8s-net-analyze \
 4. 자신의 cgroup v1/v2 membership에서 Pod UID·Container ID를 해석합니다.
 5. 제공된 ELF Core의 `PT_LOAD` 바이트에서 IP·Domain·URL·host/port/endpoint/service 설정을 추출합니다. 메모리 가상 주소, 파일 오프셋, 바이트 길이·SHA256을 함께 기록합니다.
 6. manifest와 ELF note, 커널 프로세스의 식별 정보를 대조한 뒤 기존 소켓 결과와 연결합니다. 두 입력 분기는 독립적이므로 커널 심볼 생성 실패 시에도 제공된 User Memory는 분석합니다.
+7. manifest의 Pod UID를 기준으로 최종 보고서를 구성합니다. 전체 복원 결과는 별도 상세 파일에 유지합니다.
 
 | 파일 | 내용 |
 | --- | --- |
-| `report.json` | 상태, 입력 해시, 도구 버전, 정규화 증거, 오류, 산출물 해시 |
+| `report.json` | 대상 Pod의 프로세스·소켓·NetNS, 중복 제거한 사용자 단서, 상태·진단 요약 (스키마 2.0) |
+| `analysis-details.json` | 전체 정규화 증거, 입력 해시, 도구·심볼 정보, 연계 결과, 상세 진단·산출물 해시 (기존 보고서 구조) |
 | `kernel-evidence.json` | 원래 task/socket/netns 객체와 진단 |
 | `user-evidence.json` | Core·manifest 해시, ELF 범위·note, 통신 단서, 누락·제한 진단 |
 | `symbols/linux/kernel.json` | 해당 덤프에서 생성한 ISF |
 | `pakunoda.json`, `pakunoda.log`, `backend.log` | 생성·복원 단계별 기록 |
 
-`report.json`의 `evidence.processes`, `sockets`, `network_namespaces`는 공통 객체 목록이며 `fd_references`가 참조 관계, `observations`가 최종 분석 행, `pods`가 Pod별 객체 ID 목록입니다. `pid`는 TGID, `tid`는 kernel PID입니다. 프로세스 행은 task/스레드 단위입니다. 식별자는 덤프 해시·주소 계층·객체 주소를 포함하며 PID만으로 덤프 간 연결하지 않습니다.
+### 대상 Pod 보고서
+
+`report.json`은 manifest의 Pod UID에 귀속이 확인된 task의 FD 소켓만 보여 줍니다. 같은 netns를 공유하거나 PID가 같다는 이유로 다른 Pod·호스트 프로세스를 포함하지 않습니다. 대상 UID를 결정할 수 없으면 `target.selection_status=unavailable`로 표시하며 노드 전체로 범위를 넓히지 않습니다.
+
+- `target`, `summary`: 대상 Pod UID, manifest의 프로세스 수, 소켓을 가진 컨테이너·프로세스·소켓·네임스페이스 수입니다.
+- `processes`: 소켓을 참조하는 프로세스의 PID·comm·Container ID입니다. 스레드는 커널 group leader 참조를 확인한 경우에만 묶습니다.
+- `sockets`: 중복 없는 소켓 객체, 프로토콜·상태·양쪽 endpoint, 소켓 netns와 대상 Pod의 `references`입니다. 참조마다 process ID·TID·FD·프로세스 netns를 보존합니다.
+- `network_namespaces`: 위 프로세스와 소켓이 참조하는 netns만 포함합니다.
+- `user_memory.cores`: 모든 분석 Core의 상태와 식별 정보 연계 결과입니다. 소켓이 없는 프로세스도 수집 요약에 남습니다.
+- `user_memory.socket_clues`: 동일 프로세스 검증 후 소켓의 literal IP 또는 IP:Port와 일치한 단서입니다.
+- `user_memory.process_candidates`: 소켓과의 일치가 확인되지 않은 설정·서비스명·URL 후보입니다. 도메인을 IP로 해석하거나 통신 상대로 확정하지 않습니다.
+- `stages`, `issues`, `artifacts`: 전체 실행 상태, 오류 종류별 개수, 원본 증거·상세 보고서 위치와 해시입니다. 출력 범위가 좁아져도 분석 실패를 완료로 바꾸지 않습니다.
+
+사용자 단서는 Core별 종류·설정 키·값·endpoint가 같은 항목을 묶어 `occurrences`를 표시합니다. 연결되지 않은 설정·URL은 서비스명, 설정, URL 순으로 Core당 최대 20개를 보여 줍니다. 단독 IP·도메인 토큰은 소켓에 연계된 경우만 요약에 표시합니다. 생략 건수는 `user_memory.presentation`, 전체 후보와 원문 위치는 `user-evidence.json`에 보존합니다. 512자를 넘는 표시값은 줄이고 `truncated_fields`를 기록합니다. 이 표시 제한은 원본 증거를 삭제하거나 분석 범위를 축소하지 않습니다.
+
+`process-1`, `socket-1`, `netns-1`, `core-1` 등은 해당 보고서 안의 참조 ID입니다. `evidence_id`로 상세 증거를 찾습니다. 단서의 `evidence_id`는 묶인 항목의 첫 원문 위치이며 나머지 원문은 전체 Core findings에 있습니다. 서로 다른 보고서의 짧은 ID를 동일 객체로 해석하면 안 됩니다.
+
+### 전체 상세 증거
+
+기존 `report.json.evidence`를 읽던 후속 모듈은 `analysis-details.json.evidence`로 경로를 변경해야 합니다. 여기에 `processes`, `sockets`, `network_namespaces`, `fd_references`, `observations`, `pods`와 전체 연계 결과를 보존합니다. `pid`는 TGID, `tid`는 kernel PID이며 전체 프로세스 행은 task/스레드 단위입니다. 식별자는 덤프 해시·주소 계층·객체 주소를 포함합니다. 내부 Python `analyze()` 반환값도 이 상세 구조를 유지합니다.
 
 프로세스의 현재 netns와 소켓의 netns를 별도 보존합니다. 귀속 상태는 `resolved`, `container_only`, `pod_only`, `unresolved`, `conflict`입니다. UID/ID만 확인된 경우 이름을 만들어 내지 않습니다. 공유 소켓은 여러 Pod에 참조될 수 있습니다.
 
@@ -59,11 +80,11 @@ k8s-net-analyze \
 
 ## User Memory 분석과 증거 연계
 
-`report.json.user_memory.cores[].findings`에 통신 문자열과 설정 후보가 저장됩니다. 예를 들어 `API_URL=https://10.0.0.2:443/v1`, `REDIS_HOST=cache.prod.svc.cluster.local`, `service_name=checkout`을 해석합니다. URL 사용자 정보·query·fragment는 표시값에서 제외하며 원본 위치와 바이트 해시를 남깁니다. DNS 조회나 사용자 메모리의 코드를 실행하지 않습니다.
+`user-evidence.json`의 `cores[].findings`에 전체 통신 문자열과 설정 후보가 저장됩니다. 예를 들어 `API_URL=https://10.0.0.2:443/v1`, `REDIS_HOST=cache.prod.svc.cluster.local`, `service_name=checkout`을 해석합니다. URL 사용자 정보·query·fragment는 표시값에서 제외하며 원본 위치와 바이트 해시를 남깁니다. DNS 조회나 사용자 메모리의 코드를 실행하지 않습니다.
 
 PodDump schema 2의 `file` 및 `partial_file`을 지원합니다. 누락 구간을 0으로 채우거나 호스트의 실행 파일·라이브러리에서 보충하지 않습니다. 불완전한 Core도 유효한 수집 범위는 분석하며 `partial`로 표시합니다. Core당 스캔 1 GiB, 후보 10,000개의 내부 기본 한도를 사용하며 한도 도달 시 진단을 남깁니다. SHA256은 한도와 별개로 입력 파일 전체를 읽어 계산합니다.
 
-연계 결과는 `evidence.user_kernel`에 저장합니다.
+전체 연계 결과는 `analysis-details.json.evidence.user_kernel`에 저장합니다.
 
 - `associations`: manifest와 ELF note의 PID를 확인하고, kernel PID·Pod UID·Container ID·boot ID·시작 시각을 대조한 결과입니다. `matched_identity`, `candidate`, `conflict`, `unresolved`를 구분합니다.
 - `process_links`: 식별 정보가 모두 일치하는 프로세스와 사용자 단서·소켓 ID 목록입니다. thread의 FD는 검증된 group leader 포인터로 연결합니다.
@@ -92,7 +113,7 @@ ruff format --check .
 python -m build
 ```
 
-`src/k8s_network_analyzer/`에 커널 백엔드, ELF reader, 통신 단서 추출, 신원 대조, 파이프라인을 분리합니다. 로컬 자동 테스트로 cgroup 귀속, 공유 소켓, 합성 ELF Core, 입력 실패, PID 재사용·boot ID 충돌과 연계를 검증합니다. 사용자 메모리 접근을 차단한 모의 커널 객체로 cgroup 식별과 파이프라인 상태도 검증합니다. 테스트 코드·입력·실행 결과는 이 저장소에 게시하지 않습니다. 실제 운영 커널 전용 덤프와 PodDump Core를 이용한 전체 분석 검증은 남아 있습니다.
+`src/k8s_network_analyzer/`에 커널 백엔드, ELF reader, 통신 단서 추출, 신원 대조, 보고서 가공, 파이프라인을 분리합니다. 로컬 자동 테스트로 cgroup 귀속, 공유 소켓, 합성 ELF Core, 입력 실패, PID 재사용·boot ID 충돌과 연계를 검증합니다. 사용자 메모리 접근을 차단한 모의 커널 객체로 cgroup 식별과 파이프라인 상태도 검증합니다. 보고서의 대상 Pod 제한, 다른 Pod 정보 제외, 중복 제거·생략 집계도 검사합니다. Ubuntu 26.04 x86-64 / Linux 7.0.0-30 / K3s 테스트 VM에서 수집한 커널 입력과 PodDump Core로 실제 분석을 검증했습니다. 테스트 코드·덤프·실행 결과는 이 저장소에 게시하지 않습니다. 다른 운영 커널·워크로드에 대한 검증은 별도로 필요합니다.
 
 시작 시각·boot ID 해석은 Linux의 [proc stat 구현](https://github.com/torvalds/linux/blob/v6.12/fs/proc/array.c), [boot ID 구현](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c)과 `ref/PodDump/src/identity.rs`, `corex/notes.rs`를 기준으로 합니다.
 
