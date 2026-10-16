@@ -102,6 +102,10 @@ def collect(dump: Path, output: Path, features: set[str], scan_tasks=False, limi
     import volatility3.symbols
     from volatility3.framework import automagic, constants, contexts, exceptions, plugins
     from volatility3.framework.automagic import stacker
+
+    # Volatility 2.28 registers network type extensions during Linux ISF loading.
+    # Its CLI preloads plugins; this isolated worker must load the module explicitly.
+    from volatility3.framework.symbols.linux.extensions import network  # noqa: F401
     from volatility3.plugins.linux import pslist
 
     constants.OFFLINE = True
