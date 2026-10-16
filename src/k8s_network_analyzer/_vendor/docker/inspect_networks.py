@@ -7,7 +7,6 @@ Collection failures and unsupported structures remain visible in diagnostics.
 import ipaddress
 import json
 import logging
-import re
 import socket
 
 from volatility3.framework import interfaces, renderers
@@ -61,55 +60,8 @@ def identity_member_id(task):
     return ids[0]
 
 
-def identity_parent_address(task):
-    return hex(int(task.real_parent))
-
-
-def identity_conflict(record, kind, **evidence):
-    """Keep the conflicting evidence alongside the attribution guard."""
-    record["identity_conflict"] = True
-    conflict = dict(kind=kind, **evidence)
-    conflicts = record.setdefault("identity_conflicts", [])
-    if conflict not in conflicts:
-        conflicts.append(conflict)
-
-
-def identity_runtime_scope(record, shim, namespaces):
-    """Runtime namespace is counterevidence, never proof of cgroup membership."""
-    namespace = shim["runtime_namespace"]
-    record["runtime_namespace"] = namespace
-    if namespace is None:
-        return
-    docker_paths = any(
-        re.search(
-            r"(?:^|/)(?:docker-[0-9a-f]{64}\.scope|docker/[0-9a-f]{64})(?:/|$)", path
-        )
-        for path in record.get("cgroup_paths", [])
-    )
-    if namespace != "moby" and docker_paths:
-        identity_conflict(
-            record, "NON_MOBY_RUNTIME_NAMESPACE", runtime_namespace=namespace
-        )
-    scopes = namespaces.get(shim["container_id"], set())
-    if len(scopes) > 1 and not (namespace == "moby" and docker_paths):
-        identity_conflict(
-            record, "RUNTIME_NAMESPACE_COLLISION", runtime_namespaces=sorted(scopes)
-        )
-
-
-def identity_runtime_argv(c, task):
-    return docker_artifacts.DockerArtifacts.read_task_argv(
-        c.context,
-        c.kernel_name,
-        int(task.vol.offset),
-        policy="network",
-        layer_name=task.vol.layer_name,
-        native_layer_name=task.vol.native_layer_name,
-    )
-
-
 def identity_thread_leader(record, by_address):
-    """Require an observed current leader before applying its runtime identity.
+    """Validate the kernel thread-to-leader link without inheriting identity.
 
     A broken link leaves membership unresolved without disabling raw FD reads.
     Never replace address evidence with a PID-only join to another task object.
@@ -143,6 +95,11 @@ def identity_thread_leader(record, by_address):
 
 
 def identity_collect(c, records):
+    """Keep own-cgroup candidates and kernel thread links; never read userspace.
+
+    collect_tasks has already read each task's actual cgroup membership. Runtime
+    argv, ancestry and shared namespaces cannot supply or override that identity.
+    """
     by_object = {
         (r.get("layer_name", c.kernel.layer_name), r["address"]): r for r in records
     }
@@ -160,119 +117,29 @@ def identity_collect(c, records):
         for alias in aliases:
             if alias["layer_name"] == c.kernel.layer_name:
                 by_address[alias["address"]] = record
-    shims, runtime_namespaces = {}, {}
     for task in c.tasks:
         if not c.task_references_allowed(task):
             continue
         record = by_object.get((c.task_key(task)[0], hex(task.vol.offset)))
         if record is None:
             continue
-        record["parent"] = c.read(
-            "task.parent", task, identity_parent_address, args=(task,)
-        )
-        comm = record["comm"]
         if record["pid"] != record["tgid"]:
             record["group_leader"] = c.read(
                 "identity.group_leader",
                 task,
                 lambda task=task: hex(int(task.group_leader)),
             )
-            continue
-        if not comm.startswith("containerd-shim"):
-            continue
-        args = c.read(
-            "identity.runtime_argv", task, identity_runtime_argv, [], args=(c, task)
-        )
-        identity = dict(task_readers.shim_metadata(args), argv=args)
-        key = (record.get("layer_name", c.kernel.layer_name), record["address"])
-        shims[key] = identity
-        record["shim_identity"] = identity
-        cid = identity["container_id"]
-        record["shim_container_candidates"] = [cid] if cid else []
-        if cid and identity["runtime_namespace"] is not None:
-            runtime_namespaces.setdefault(cid, set()).add(identity["runtime_namespace"])
     for record in records:
         if record.get("task_status") in ("residual", "unverified"):
             continue
-        key = (record.get("layer_name", c.kernel.layer_name), record["address"])
-        leader = record
         if record["pid"] != record["tgid"]:
-            leader = identity_thread_leader(record, by_address)
-            if leader is None:
-                continue
-            key = (leader.get("layer_name", c.kernel.layer_name), leader.get("address"))
-        shim = shims.get(key)
-        if shim is None:
-            continue
-        record["shim_task"] = leader["address"]
-        if leader["pid"] != record["tgid"]:
-            identity_conflict(
-                record, "SHIM_GROUP_LEADER_MISMATCH", shim_task=leader["address"]
-            )
-            continue
-        identity_runtime_scope(record, shim, runtime_namespaces)
-        cid = shim["container_id"]
-        own_ids = identity_cgroup_candidates(record.get("cgroup_paths", []))
-        if cid and own_ids and own_ids != [cid]:
-            identity_conflict(
-                record,
-                "SHIM_ID_CGROUP_MISMATCH",
-                shim_id=cid,
-                cgroup_ids=own_ids,
-                shim_task=leader["address"],
-            )
-    for record in records:
-        if record.get("shim_task"):
-
-
-            continue
-        node, seen = (record, set())
-        while node.get("parent") in by_address:
-            parent = by_address[node["parent"]]
-            address = (parent.get("layer_name", c.kernel.layer_name), parent["address"])
-            if parent is node:
-                if node.get("pid") != 0:
-                    c.issue(
-                        "identity.ancestry",
-                        node["address"],
-                        ValueError("non-root task is its own parent"),
-                    )
-                break
-            if address in seen or len(seen) >= c.limit:
-                c.issue(
-                    "identity.ancestry",
-                    record["address"],
-                    ValueError("parent cycle/limit"),
-                )
-                break
-            seen.add(address)
-            if address in shims:
-                shim = shims[address]
-                record["shim_ancestor"] = parent["address"]
-                identity_runtime_scope(record, shim, runtime_namespaces)
-                ids = [shim["container_id"]] if shim["container_id"] else []
-                record["shim_ancestry_candidates"] = ids
-                if not ids:
-                    break
-                if not record["container_candidates"]:
-                    record["container_candidates"] = ids
-                    record["identity_evidence"] = "shim_argv_ancestry_candidate"
-                elif set(record["container_candidates"]) != set(ids):
-                    identity_conflict(
-                        record,
-                        "CGROUP_SHIM_ID_MISMATCH",
-                        shim_ids=ids,
-                        cgroup_ids=record["container_candidates"],
-                    )
-                break
-            node = parent
+            identity_thread_leader(record, by_address)
     for ns in c.nets.values():
         candidates = set()
         for record in records:
             if record.get("namespace") == ns["address"]:
                 candidates.update(record["container_candidates"])
         ns["container_candidates"] = sorted(candidates)
-
 
 
 """FD ownership and bounded reciprocal UNIX peer discovery."""
@@ -1603,7 +1470,7 @@ class Collector(artifact_core.CollectionSession):
                 "requested_features": sorted(features),
                 "kernel_virtual_offset": hex(self.kernel.offset),
                 "traversal_limit": self.limit,
-                "identity_policy": "complete unique own-cgroup ID, checked against runtime namespace and own/ancestor shim ID; shim threads use group_leader; addresses identify snapshot objects",
+                "identity_policy": "complete unique own-cgroup ID only; no runtime argv, ancestry or shared-namespace inference; kernel group_leader validates thread links",
                 "collection_scope": "FD holders across tasks for sharing evidence; interface/conntrack context restricted to confirmed non-host container namespaces",
                 "snapshot_limit": "live acquisition may smear time; successful parsing is not exhaustive coverage",
             },

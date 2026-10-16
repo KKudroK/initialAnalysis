@@ -165,7 +165,7 @@ def collect(dump: Path, output: Path, features: set[str], scan_tasks=False, limi
         enabled_features=sorted(enabled),
         scan_tasks=scan_tasks,
         isf_url=expected,
-        identity_policy="own v1/v2 cgroup membership; runtime conflicts retained",
+        identity_policy="own v1/v2 cgroup membership only; no runtime argv or ancestry inference",
     )
     if not raw["tasks"]:
         raw["errors"].append({"stage": "tasks", "detail": "No task objects recovered"})

@@ -38,6 +38,10 @@ k8s-net-analyze --poddump-manifest /evidence/pod-a/manifest.json --output result
 
 기본 수집 범위는 연결된 task와 스레드의 FD 소켓입니다. `--scan-tasks`는 PsScan 후보를 추가하며, `--interfaces`, `--conntrack`은 확인된 비호스트 컨테이너 netns의 부가 정보를 수집합니다. hostNetwork의 부가 정보는 컨테이너 전용으로 귀속하지 않습니다.
 
+커널 분석의 Container·Pod 식별은 각 task의 cgroup v1/v2 membership을 기준으로 합니다. `containerd-shim`을 포함한 프로세스의 사용자 메모리·실행 인자를 읽거나 조상 프로세스의 ID를 상속하지 않습니다. cgroup 정보가 누락·불완전하거나 충돌하면 귀속을 확정하지 않고 복원 가능한 FD·소켓 증거를 유지합니다. 스레드의 커널 `group_leader` 포인터는 증거 연계에 사용합니다.
+
+사용자 페이지가 제외된 커널 덤프를 입력하려면 원래 물리 주소 관계, 주소 변환용 페이지 테이블, 동적 커널 객체와 ISF 생성에 필요한 정보를 보존해야 합니다. 선택한 페이지만 주소 정보 없이 이어 붙인 raw 파일은 지원하지 않습니다. 사용자 통신 단서는 별도로 수집된 PodDump ELF Core에서 분석합니다.
+
 ## 처리와 산출물
 
 1. 덤프 SHA256을 계산하고 Pakunoda를 `--offline --no-donor`로 실행합니다.
@@ -96,7 +100,7 @@ ruff format --check .
 python -m build
 ```
 
-`src/k8s_network_analyzer/`에 커널 백엔드, ELF reader, 통신 단서 추출, 신원 대조, 파이프라인을 분리합니다. 로컬 자동 테스트 95개로 cgroup 귀속, 공유 소켓, 합성 ELF Core, 입력 실패, PID 재사용·boot ID 충돌과 연계를 검증했습니다. 테스트 코드·입력·실행 결과는 이 저장소에 게시하지 않습니다. 실제 운영 LiME/Core 덤프 쌍을 이용한 전체 분석 검증은 남아 있습니다.
+`src/k8s_network_analyzer/`에 커널 백엔드, ELF reader, 통신 단서 추출, 신원 대조, 파이프라인을 분리합니다. 로컬 자동 테스트로 cgroup 귀속, 공유 소켓, 합성 ELF Core, 입력 실패, PID 재사용·boot ID 충돌과 연계를 검증합니다. 사용자 메모리 접근을 차단한 모의 커널 객체로 cgroup 식별과 파이프라인 상태도 검증합니다. 테스트 코드·입력·실행 결과는 이 저장소에 게시하지 않습니다. 실제 운영 커널 전용 덤프와 PodDump Core를 이용한 전체 분석 검증은 남아 있습니다.
 
 시작 시각·boot ID 해석은 Linux의 [proc stat 구현](https://github.com/torvalds/linux/blob/v6.12/fs/proc/array.c), [boot ID 구현](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c)과 `ref/PodDump/src/identity.rs`, `corex/notes.rs`를 기준으로 합니다.
 
