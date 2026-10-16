@@ -18,21 +18,20 @@ k8s-net-analyze --help
 ## 실행
 
 ```bash
-k8s-net-analyze --kernel-dump /evidence/node.lime --output results/node-001
-
-# 선택: 수집 시점의 Kubernetes PodList로 이름·namespace 보완
-k8s-net-analyze --kernel-dump /evidence/node.lime \
-  --k8s-context /evidence/pods.json --output results/node-002
-
-# 커널 + PodDump User Memory: manifest에서 프로세스별 core 파일을 찾음
+# 통합 분석: 커널 덤프 + PodDump로 수집한 User Memory
 k8s-net-analyze --kernel-dump /evidence/node.lime \
   --poddump-manifest /evidence/pod-a/manifest.json \
   --poddump-manifest /evidence/pod-b/manifest.json --output results/combined-001
+
+# 커널만 독립 분석
+k8s-net-analyze --kernel-dump /evidence/node.lime --output results/node-001
 
 # User Memory만 독립 분석: Pakunoda/커널 심볼 생성 없이 실행
 k8s-net-analyze --user-core /evidence/process.core --output results/user-001
 k8s-net-analyze --poddump-manifest /evidence/pod-a/manifest.json --output results/user-002
 ```
+
+통합 분석에서는 PodDump의 `manifest.json`과 그 안에 기록된 Core 파일들을 같은 디렉터리에 유지하고 `--poddump-manifest`를 지정합니다. 모듈이 Core 파일들을 읽으므로 `--user-core`로 다시 나열할 필요는 없습니다. manifest의 수집 식별 정보는 User–Kernel 증거 연계에도 사용합니다. Core만 지정하면 문자열 단서는 분석하지만 커널 프로세스와의 연결을 확정하지 않습니다. 수집 시점의 Pod 이름·K8s namespace는 선택적으로 `--k8s-context /evidence/pods.json`을 추가하여 보완합니다.
 
 커널 입력은 Linux **x86-64**의 LiME/raw/kernel ELF, 사용자 입력은 Linux x86-64 ELF64 Core입니다. 적어도 하나의 입력이 필요하며 `--user-core`와 `--poddump-manifest`는 반복 지정할 수 있습니다. 출력 디렉터리는 새 경로여야 합니다. 원본 덤프는 수정하지 않습니다. `--symbol-timeout 600`, `--backend-timeout 900`으로 커널 단계별 제한 시간을, `--limit 100000`으로 객체 순회 한도를 조절합니다.
 
@@ -88,7 +87,7 @@ boot ID는 커널의 `sysctl_bootid` 심볼이 복원됐을 때 읽습니다. �
 - FD로 도달 가능한 INET/INET6/UNIX 소켓을 우선 지원합니다. 고아 소켓·전체 TIME_WAIT·패킷 이력 수집은 포함하지 않습니다. 다른 family는 복원 가능한 공통 필드만 유지합니다.
 - endpoint는 저장된 소켓 상태입니다. 성공한 통신이나 상대 Pod 귀속, NAT 전후 관계를 단정하지 않습니다. 동적 수집 덤프 자체의 시점 불일치도 가능합니다.
 - 문자열 추출은 ASCII와 UTF-8 텍스트 안의 ASCII 통신 토큰을 대상으로 합니다. UTF-16·압축/암호화 데이터·바이너리 애플리케이션 객체 해석은 포함하지 않습니다. 64 KiB 초과 문자열과 경계에서 끝이 확인되지 않는 문자열은 생략하고 진단을 남깁니다. 문자열 자체에도 오탐·잔존 데이터가 있을 수 있습니다.
-- 영향범위 그래프는 후속 선별 모듈의 범위입니다. 사용자 프로세스 ELF Core는 `--user-core`로 입력해야 합니다.
+- 영향범위 그래프는 후속 선별 모듈의 범위입니다. 사용자 프로세스 ELF Core는 `--user-core` 또는 `--poddump-manifest`로 입력합니다.
 - 출력에는 민감한 증거가 포함될 수 있습니다. 새 출력 디렉터리는 소유자 전용 권한으로 만들며, 결과를 Git에 포함하지 않습니다.
 
 ## 개발과 검증

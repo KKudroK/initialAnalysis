@@ -1,4 +1,4 @@
-"""Command-line entry point for the offline kernel analysis pipeline."""
+"""Command-line entry point for offline kernel and PodDump user-memory analysis."""
 
 import argparse
 import math
@@ -26,7 +26,19 @@ def positive_integer(value):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Linux kernel dump → Pakunoda ISF → Kubernetes network evidence (offline)",
+        description=(
+            "Offline Kubernetes network analysis from Linux kernel dumps "
+            "and PodDump user-memory ELF cores"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Combined kernel + PodDump analysis:\n"
+            "  k8s-net-analyze --kernel-dump /evidence/node.lime \\\n"
+            "    --poddump-manifest /evidence/pod-a/manifest.json \\\n"
+            "    --output results/combined-001\n\n"
+            "Keep each manifest beside its listed Core files. Repeat --poddump-manifest\n"
+            "for multiple Pods. Kernel-only and user-only analysis are also supported."
+        ),
     )
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--kernel-dump", type=Path, help="LiME, raw, or kernel ELF")
@@ -35,14 +47,14 @@ def main(argv=None):
         type=Path,
         action="append",
         default=[],
-        help="ELF Core path; repeat for multiple processes",
+        help="user-memory ELF Core path; repeat for multiple processes",
     )
     parser.add_argument(
         "--poddump-manifest",
         type=Path,
         action="append",
         default=[],
-        help="PodDump manifest.json; repeat for multiple Pods",
+        help="PodDump schema-2 manifest; reads listed Core files; repeat for multiple Pods",
     )
     parser.add_argument(
         "--user-max-bytes",
