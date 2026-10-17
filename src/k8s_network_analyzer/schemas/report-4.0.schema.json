@@ -1,0 +1,769 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "4.0"
+    },
+    "report_type": {
+      "const": "pod_network_relations"
+    },
+    "status": {
+      "enum": [
+        "complete",
+        "partial",
+        "failed",
+        "interrupted",
+        "running"
+      ]
+    },
+    "coverage": {
+      "type": "object",
+      "properties": {
+        "evidence_scope": {
+          "const": "memory_snapshot"
+        },
+        "target_selection": {
+          "enum": [
+            "selected",
+            "unavailable"
+          ]
+        },
+        "kernel": {
+          "type": "string"
+        },
+        "user_kernel_correlation": {
+          "type": "string"
+        },
+        "kernel_input_unchanged": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "uncertain_target_tasks": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "evidence_scope",
+        "target_selection",
+        "kernel",
+        "user_kernel_correlation",
+        "kernel_input_unchanged",
+        "uncertain_target_tasks"
+      ],
+      "additionalProperties": false
+    },
+    "target_pod": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "containers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "container_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "processes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/process"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "container_id",
+              "processes"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "name",
+        "uid",
+        "containers"
+      ],
+      "additionalProperties": false
+    },
+    "user_memory": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "core_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matched_core_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "omitted_clue_occurrences": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unlinked_cores": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/unlinked_core"
+          }
+        }
+      },
+      "required": [
+        "status",
+        "core_count",
+        "matched_core_count",
+        "omitted_clue_occurrences",
+        "unlinked_cores"
+      ],
+      "additionalProperties": false
+    },
+    "artifacts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "sha256",
+          "size"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "report_type",
+    "status",
+    "coverage",
+    "target_pod",
+    "user_memory"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pod network triage handoff 4.0",
+  "description": "Snapshot relationships, not traffic event counts. Peer status and flow status are independent. Memory clues never establish communication or resource identity.",
+  "$defs": {
+    "endpoint": {
+      "type": "object",
+      "properties": {
+        "ip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "ip",
+        "port"
+      ],
+      "additionalProperties": false
+    },
+    "connection": {
+      "type": "object",
+      "properties": {
+        "socket_id": {
+          "type": "string"
+        },
+        "fds": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "uniqueItems": true
+        },
+        "protocol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "family": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "local_endpoint": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "remote_endpoint": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "network_namespace_inode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "flow": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "matched",
+                "candidate",
+                "unmatched",
+                "not_applicable",
+                "not_run",
+                "unavailable"
+              ]
+            },
+            "candidate_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "candidates_truncated": {
+              "type": "boolean"
+            },
+            "reasons": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "matches": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/flow_match"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "candidate_count",
+            "candidates_truncated",
+            "reasons",
+            "matches"
+          ],
+          "additionalProperties": false
+        },
+        "peer": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "matched",
+                "candidate",
+                "unresolved",
+                "not_applicable",
+                "not_run",
+                "unavailable"
+              ]
+            },
+            "candidate_socket_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "candidate_count_is_lower_bound": {
+              "type": "boolean"
+            },
+            "candidates_truncated": {
+              "type": "boolean"
+            },
+            "reasons": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "matches": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/peer_match"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "candidate_socket_count",
+            "candidate_count_is_lower_bound",
+            "candidates_truncated",
+            "reasons",
+            "matches"
+          ],
+          "additionalProperties": false
+        },
+        "evidence_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^/(evidence|user_memory)/",
+          "description": "JSON Pointer into analysis-details.json. Null only if evidence is unavailable."
+        }
+      },
+      "required": [
+        "socket_id",
+        "fds",
+        "protocol",
+        "family",
+        "state",
+        "local_endpoint",
+        "remote_endpoint",
+        "network_namespace_inode",
+        "flow",
+        "peer",
+        "evidence_path"
+      ],
+      "additionalProperties": false
+    },
+    "flow_match": {
+      "type": "object",
+      "properties": {
+        "peer_endpoint": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "seen_reply": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "lifecycle": {
+          "enum": [
+            "active",
+            "residual",
+            "unverified"
+          ]
+        },
+        "nat": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "dnat": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "snat": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "frontend_endpoint": {
+                  "$ref": "#/$defs/endpoint"
+                },
+                "backend_endpoint": {
+                  "$ref": "#/$defs/endpoint"
+                }
+              },
+              "required": [
+                "dnat",
+                "snat",
+                "frontend_endpoint",
+                "backend_endpoint"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "evidence_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^/(evidence|user_memory)/",
+          "description": "JSON Pointer into analysis-details.json. Null only if evidence is unavailable."
+        }
+      },
+      "required": [
+        "peer_endpoint",
+        "seen_reply",
+        "lifecycle",
+        "nat",
+        "evidence_path"
+      ],
+      "additionalProperties": false
+    },
+    "peer_match": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "Pod",
+            null
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "container": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "container_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "container_id"
+          ],
+          "additionalProperties": false
+        },
+        "process": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "pid": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "pid",
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ownership_status": {
+          "type": "string"
+        },
+        "basis": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "socket_endpoint": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "network_namespace_inode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "holders_omitted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evidence_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^/(evidence|user_memory)/",
+          "description": "JSON Pointer into analysis-details.json. Null only if evidence is unavailable."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "uid",
+        "container",
+        "process",
+        "ownership_status",
+        "basis",
+        "reasons",
+        "socket_endpoint",
+        "network_namespace_inode",
+        "holders_omitted",
+        "evidence_path"
+      ],
+      "additionalProperties": false
+    },
+    "process": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "network_namespace_inode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "connections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/connection"
+          }
+        },
+        "user_clues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/clue"
+          }
+        },
+        "evidence_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^/(evidence|user_memory)/",
+          "description": "JSON Pointer into analysis-details.json. Null only if evidence is unavailable."
+        }
+      },
+      "required": [
+        "pid",
+        "name",
+        "network_namespace_inode",
+        "connections",
+        "user_clues",
+        "evidence_path"
+      ],
+      "additionalProperties": false
+    },
+    "clue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host_kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "port_source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "service_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "socket_endpoint",
+            "process_context",
+            "unlinked_core"
+          ]
+        },
+        "socket_matches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "socket_id": {
+                "type": "string"
+              },
+              "basis": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "socket_id",
+              "basis"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "evidence_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^/(evidence|user_memory)/",
+          "description": "JSON Pointer into analysis-details.json. Null only if evidence is unavailable."
+        },
+        "truncated_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "scope",
+        "socket_matches",
+        "evidence_path"
+      ],
+      "additionalProperties": false
+    },
+    "unlinked_core": {
+      "type": "object",
+      "properties": {
+        "manifest_pids": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "container_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "identity_status": {
+          "type": "string"
+        },
+        "identity_reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/clue"
+          }
+        },
+        "evidence_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^/(evidence|user_memory)/",
+          "description": "JSON Pointer into analysis-details.json. Null only if evidence is unavailable."
+        }
+      },
+      "required": [
+        "manifest_pids",
+        "container_ids",
+        "identity_status",
+        "identity_reasons",
+        "clues",
+        "evidence_path"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

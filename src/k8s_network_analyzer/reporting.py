@@ -511,7 +511,7 @@ def build_socket_report(details):
 
 
 def build_report(details):
-    """Public schema 3 relation contract, based on the same selected evidence."""
+    """Public schema 4 triage contract, based on the same selected evidence."""
     from .relations import build_relation_report
 
     return build_relation_report(build_socket_report(details), details)

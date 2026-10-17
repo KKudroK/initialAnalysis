@@ -1,10 +1,25 @@
-"""Schema 3: self-contained, per-process network relations for triage consumers."""
+"""Schema 4: compact relationships and qualified memory clues for triage."""
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from copy import deepcopy
 
+from .reporting import CLUE_FIELDS
 
-def peer_matches(peer, tasks, by_address):
+
+def evidence_paths(details):
+    """Short JSON pointers into analysis-details.json, without duplicating evidence."""
+    paths = {}
+    for kind in ("processes", "sockets", "conntrack_flows"):
+        for index, row in enumerate(details.get("evidence", {}).get(kind, [])):
+            paths[row["id"]] = f"/evidence/{kind}/{index}"
+    for index, core in enumerate(details.get("user_memory", {}).get("cores", [])):
+        paths[core["id"]] = f"/user_memory/cores/{index}"
+        for offset, finding in enumerate(core.get("findings", [])):
+            paths[finding["id"]] = f"/user_memory/cores/{index}/findings/{offset}"
+    return paths
+
+
+def peer_matches(peer, tasks, by_address, paths):
     matches = []
     for candidate in peer.get("candidates", []):
         groups = {}
@@ -30,56 +45,40 @@ def peer_matches(peer, tasks, by_address):
                     "kind": "Pod" if key[0] else None,
                     "name": None,
                     "uid": key[0],
-                    "container_id": key[1],
-                    "container_name": None,
-                    "ownership_status": holder["attribution_status"],
+                    "container": {"name": None, "container_id": key[1]},
                     "process": {
                         "pid": holder["pid"],
                         "name": leader.get("comm") if verified else None,
-                        "grouping": "process_leader"
-                        if verified
-                        else "task_without_verified_leader",
-                        "tasks": [],
                     },
-                    "evidence_refs": [candidate["socket_evidence_id"]],
+                    "ownership_status": holder["attribution_status"],
                 }
-            group = groups[key]
-            group["process"]["tasks"].append({"tid": holder["tid"], "name": holder.get("comm")})
-            group["evidence_refs"].append(holder["evidence_id"])
         if not groups:
             groups[None] = {
                 "kind": None,
                 "name": None,
                 "uid": None,
-                "container_id": None,
-                "container_name": None,
-                "ownership_status": "unresolved",
+                "container": {"name": None, "container_id": None},
                 "process": None,
-                "evidence_refs": [candidate["socket_evidence_id"]],
+                "ownership_status": "unresolved",
             }
         for group in groups.values():
             group.update(
-                status="matched" if peer.get("status") == "matched" else "candidate",
-                basis=candidate.get("match_basis") or [peer.get("basis")],
+                basis=[b for b in candidate.get("match_basis") or [peer.get("basis")] if b],
+                # Connection-wide reasons are in peer.reasons, not repeated for every holder.
                 reasons=sorted(
-                    set(
-                        peer.get("reasons", [])
-                        + candidate.get("match_reasons", [])
-                        + candidate.get("ownership_reasons", [])
-                    )
+                    set(candidate.get("match_reasons", []) + candidate.get("ownership_reasons", []))
+                    - set(peer.get("reasons", []))
                 ),
                 socket_endpoint=candidate["local_endpoint"],
                 network_namespace_inode=candidate["network_namespace"]["inode"],
                 holders_omitted=candidate["holders_omitted"],
+                evidence_path=paths.get(candidate["socket_evidence_id"]),
             )
-            if candidate.get("interface_evidence_id"):
-                group["evidence_refs"].append(candidate["interface_evidence_id"])
-            group["evidence_refs"] = sorted(set(group["evidence_refs"]))
             matches.append(group)
     return matches
 
 
-def connection(sock, refs, user_clues, tasks, ns, by_address):
+def connection(sock, refs, tasks, ns, by_address, paths):
     nat, peer = sock["nat"], sock["peer"]
     flows = []
     for candidate in nat.get("flow_candidates", []):
@@ -92,8 +91,6 @@ def connection(sock, refs, user_clues, tasks, ns, by_address):
         residual = candidate.get("dying") or quality.get("expiry") == "expired"
         flows.append(
             {
-                "evidence_ref": candidate["flow_evidence_id"],
-                "direction": candidate["socket_direction"],
                 "peer_endpoint": {"ip": other.get("source_ip"), "port": other.get("source_port")},
                 "seen_reply": candidate["seen_reply"],
                 "lifecycle": "residual"
@@ -101,10 +98,6 @@ def connection(sock, refs, user_clues, tasks, ns, by_address):
                 else "active"
                 if quality.get("expiry") == "active"
                 else "unverified",
-                "integrity": quality.get("integrity", "unavailable"),
-                "expiry": quality.get("expiry", "unavailable"),
-                "collection_impact": quality.get("collection_impact", "unknown"),
-                "reasons": candidate.get("reasons", []),
                 "nat": {
                     "dnat": candidate["dnat"],
                     "snat": candidate["snat"],
@@ -113,65 +106,103 @@ def connection(sock, refs, user_clues, tasks, ns, by_address):
                 }
                 if candidate["dnat"] or candidate["snat"]
                 else None,
+                "evidence_path": paths.get(candidate["flow_evidence_id"]),
             }
         )
-    reply = {f["seen_reply"] for f in flows}
     peer_status = peer.get("status", "not_run")
     if peer_status in {"candidate", "unmatched"} and not peer.get("candidate_count"):
         peer_status = "unresolved"
     return {
         "socket_id": sock["id"],
         "fds": sorted({r["fd"] for r in refs if r["fd"] is not None}),
-        "holder_tids": sorted({r["tid"] for r in refs}),
         "protocol": sock["protocol"],
         "family": sock["family"],
         "state": sock["state"],
         "local_endpoint": sock["local_endpoint"],
         "remote_endpoint": sock["remote_endpoint"],
         "network_namespace_inode": ns.get(sock["network_namespace_id"], {}).get("inode"),
-        "observations": {
-            "socket_present": True,
-            "conntrack_present": bool(flows),
-            "conntrack_seen_reply": next(iter(reply)) if len(reply) == 1 else None,
-        },
-        "flow_matching": {
+        "flow": {
             "status": nat.get("status", "not_run"),
             "candidate_count": nat.get("candidate_count", 0),
             "candidates_truncated": nat.get("candidates_truncated", False),
             "reasons": nat.get("reasons", []),
+            "matches": flows,
         },
-        "flow_matches": flows,
-        "peer_matching": {
+        "peer": {
             "status": peer_status,
             "candidate_socket_count": peer.get("candidate_count", 0),
             "candidate_count_is_lower_bound": peer.get("candidate_count_is_lower_bound", False),
             "candidates_truncated": peer.get("candidates_truncated", False),
             "reasons": peer.get("reasons", []),
+            "matches": peer_matches(peer, tasks, by_address, paths),
         },
-        "peer_matches": peer_matches(peer, tasks, by_address),
-        "user_clues": deepcopy(user_clues),
-        "evidence_refs": [sock["evidence_id"]],
+        "evidence_path": paths.get(sock["evidence_id"]),
     }
 
 
+def user_clues(view, paths, sockets_by_process):
+    """Assign clues only through verified identities; never join on PID alone."""
+    by_core = defaultdict(list)
+    for clue in view["socket_clues"] + view["process_candidates"]:
+        by_core[clue["core_id"]].append(clue)
+    by_process, unlinked = defaultdict(list), []
+    for core in view["cores"]:
+        linked = (
+            core["network_process_ids"] if core["identity_status"] == "matched_identity" else []
+        )
+        clues = []
+        for clue in by_core[core["id"]]:
+            matches = clue.get("socket_matches", []) if linked else []
+            item = {key: deepcopy(clue[key]) for key in CLUE_FIELDS if key in clue}
+            item.update(
+                scope="socket_endpoint"
+                if matches
+                else "process_context"
+                if linked
+                else "unlinked_core",
+                socket_matches=deepcopy(matches),
+                evidence_path=paths.get(clue["evidence_id"]),
+            )
+            if clue.get("truncated_fields"):
+                item["truncated_fields"] = clue["truncated_fields"]
+            clues.append(item)
+        for pid in linked:
+            socket_ids = {s["socket_id"] for s in sockets_by_process[pid]}
+            for clue in clues:
+                item = deepcopy(clue)
+                item["socket_matches"] = [
+                    m for m in item["socket_matches"] if m["socket_id"] in socket_ids
+                ]
+                item["scope"] = "socket_endpoint" if item["socket_matches"] else "process_context"
+                by_process[pid].append(item)
+        if not linked:
+            unlinked.append(
+                {
+                    "manifest_pids": core["manifest_pids"],
+                    "container_ids": core["manifest_container_ids"],
+                    "identity_status": core["identity_status"],
+                    "identity_reasons": core["identity_reasons"],
+                    "clues": clues,
+                    "evidence_path": paths.get(core["evidence_id"]),
+                }
+            )
+    return by_process, unlinked
+
+
 def build_relation_report(view, details):
-    """Project the selected view only; never widen target scope or alter evidence."""
+    """Project only the selected view. Keep diagnostic objects in the details artifact."""
     tasks = {t["id"]: t for t in details.get("evidence", {}).get("processes", [])}
     ns = {n["id"]: n for n in view["network_namespaces"]}
     by_address = {(t.get("layer_name"), t.get("address")): t for t in tasks.values()}
-    clues_by_socket = defaultdict(list)
-    for clue in view["user_memory"]["socket_clues"]:
-        for sid in {m["socket_id"] for m in clue.get("socket_matches", [])}:
-            clues_by_socket[sid].append(clue)
+    paths = evidence_paths(details)
     sockets = defaultdict(list)
     for sock in view["sockets"]:
         refs = defaultdict(list)
         for ref in sock["references"]:
             refs[ref["process_id"]].append(ref)
         for pid, references in refs.items():
-            sockets[pid].append(
-                connection(sock, references, clues_by_socket[sock["id"]], tasks, ns, by_address)
-            )
+            sockets[pid].append(connection(sock, references, tasks, ns, by_address, paths))
+    clues_by_process, unlinked = user_clues(view["user_memory"], paths, sockets)
     containers = {}
     for process in view["processes"]:
         cid = process["container_id"]
@@ -180,84 +211,41 @@ def build_relation_report(view, details):
         containers[cid]["processes"].append(
             {
                 "pid": process["pid"],
-                "name": process["comm"],
-                "grouping": process["grouping"],
-                "attribution_status": process["attribution_status"],
+                "name": process["comm"] if process["grouping"] == "process_leader" else None,
                 "network_namespace_inode": ns.get(process["network_namespace_id"], {}).get("inode"),
                 "connections": sorted(
                     sockets[process["id"]], key=lambda c: (c["fds"], c["socket_id"])
                 ),
-                "evidence_refs": [process["evidence_id"]],
+                "user_clues": clues_by_process[process["id"]],
+                "evidence_path": paths.get(process["evidence_id"]),
             }
         )
-    connections = [c for rows in sockets.values() for c in rows]
-    peer_uids = defaultdict(set)
-    for conn in connections:
-        for peer in conn["peer_matches"]:
-            if peer["uid"] and peer["uid"] != view["target"]["pod_uid"]:
-                peer_uids[peer["status"]].add(peer["uid"])
-    counts = Counter(c["peer_matching"]["status"] for c in connections)
-    summary = {
-        k: v
-        for k, v in view["summary"].items()
-        if k not in {"socket_peer_statuses", "nat_statuses", "matched_other_pods"}
-    }
-    summary.update(
-        connection_records=len(connections),
-        peer_matching_statuses=dict(sorted(counts.items())),
-        matched_other_pods=len(peer_uids["matched"]),
-        candidate_other_pods=len(peer_uids["candidate"]),
-        connections_with_conntrack=sum(c["observations"]["conntrack_present"] for c in connections),
-    )
-    user_memory = deepcopy(view["user_memory"])
-    processes = {p["id"]: p for p in view["processes"]}
-    for core in user_memory["cores"]:
-        core["network_processes"] = [
-            {
-                "pid": processes[pid]["pid"],
-                "container_id": processes[pid]["container_id"],
-                "evidence_ref": processes[pid]["evidence_id"],
-            }
-            for pid in core.pop("network_process_ids", [])
-            if pid in processes
-        ]
+    presentation = view["user_memory"]["presentation"]
     return {
-        "schema_version": "3.0",
+        "schema_version": "4.0",
         "report_type": "pod_network_relations",
         "status": view["status"],
-        "analysis_started_at": view.get("started_at"),
-        "analysis_finished_at": view.get("finished_at"),
-        "kernel_dump_sha256": (details.get("input") or {}).get("sha256"),
+        "coverage": {
+            "evidence_scope": "memory_snapshot",
+            "target_selection": view["target"]["selection_status"],
+            "kernel": view["stages"]["kernel"],
+            "user_kernel_correlation": view["stages"]["correlation"],
+            "kernel_input_unchanged": (details.get("input") or {}).get(
+                "stat_unchanged_during_analysis"
+            ),
+            "uncertain_target_tasks": view["summary"]["uncertain_target_tasks"],
+        },
         "target_pod": {
             "name": None,
             "uid": view["target"]["pod_uid"],
-            "node": view["target"].get("node"),
-            "selection_status": view["target"]["selection_status"],
-            "selection_basis": view["target"]["selection_basis"],
-            "manifest_process_count": view["target"]["manifest_process_count"],
-            "network_namespace_inodes": sorted(
-                {n["inode"] for n in ns.values() if n.get("inode") is not None}
-            ),
             "containers": [containers[c] for c in sorted(containers, key=lambda c: c or "")],
         },
-        "summary": summary,
-        "stages": view["stages"],
-        "issues": view["issues"],
-        "user_memory": user_memory,
-        "scope": {
-            **view["scope"],
-            "relations": (
-                "snapshot evidence; connection records are not packet/event counts; "
-                "candidates are not confirmed delivery"
-            ),
-            "peer_matching": (
-                "per-connection attribution, independent of whole-analysis status; "
-                "inline resource identities"
-            ),
-            "user_clues": (
-                "literal endpoint agreement and process context only; "
-                "not proof of traffic or Service identity"
-            ),
-            "analysis_times": "processing timestamps, not communication times",
+        "user_memory": {
+            "status": view["user_memory"]["status"],
+            "core_count": len(view["user_memory"]["cores"]),
+            "matched_core_count": view["summary"]["matched_user_processes"],
+            "omitted_clue_occurrences": presentation["standalone_token_occurrences_in_details_only"]
+            + presentation["candidate_occurrences_over_display_limit"],
+            "unlinked_cores": unlinked,
         },
     }
