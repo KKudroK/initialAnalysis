@@ -9,6 +9,7 @@ from .identity import CURRENT_TASKS
 
 CANDIDATES_PER_CORE = 20
 CLUE_FIELDS = ("kind", "key", "value", "host", "host_kind", "port", "port_source", "service_name")
+PEER_HOLDERS_PER_SOCKET = 20
 
 
 def target_uid(manifests):
@@ -184,6 +185,71 @@ def summarize_user(user, links, uid, process_ids, socket_ids):
     }
 
 
+def summarize_peers(evidence, selected_sockets):
+    """Show only peers of target sockets; keep all other node evidence in details."""
+    if not selected_sockets:
+        return {}
+    peers = evidence.get("socket_peers", {})
+    sockets = {s["id"]: s for s in evidence.get("sockets", [])}
+    tasks = {p["id"]: p for p in evidence.get("processes", [])}
+    namespaces = {n["id"]: n for n in evidence.get("network_namespaces", [])}
+    views, candidates = {}, {}
+    for sid in selected_sockets:
+        result = peers.get("by_socket", {}).get(sid, {})
+        view = {
+            "status": result.get("status", "not_run"),
+            "basis": peers.get("basis"),
+            "pod_uid": result.get("peer_pod_uid"),
+            "socket_evidence_id": result.get("peer_socket_id"),
+            "reasons": result.get("reasons", []),
+            "candidate_count": result.get("candidate_count", 0),
+            "candidates_truncated": result.get("candidates_truncated", False),
+            "candidates": [],
+        }
+        for peer in result.get("candidate_socket_ids", []):
+            if peer not in candidates:
+                socket = sockets[peer]
+                owner = peers["owners"][peer]
+                holders = []
+                for pid in owner["process_ids"][:PEER_HOLDERS_PER_SOCKET]:
+                    task = tasks[pid]
+                    attr = task.get("attribution", {})
+                    holders.append(
+                        {
+                            "pid": task["pid"],
+                            "tid": task["tid"],
+                            "comm": task.get("comm"),
+                            "container_id": attr.get("container_id"),
+                            "pod_uid": attr.get("pod_uid"),
+                            "attribution_status": attr.get("status"),
+                            "process_network_namespace_evidence_id": task.get(
+                                "network_namespace_id"
+                            ),
+                            "evidence_id": pid,
+                        }
+                    )
+                ns_id = socket.get("network_namespace_id")
+                candidates[peer] = {
+                    "socket_evidence_id": peer,
+                    "protocol": socket.get("protocol"),
+                    "state": socket.get("state_name"),
+                    "local_endpoint": socket.get("local_endpoint"),
+                    "remote_endpoint": socket.get("remote_endpoint"),
+                    "network_namespace": {
+                        "inode": namespaces.get(ns_id, {}).get("inode"),
+                        "evidence_id": ns_id,
+                    },
+                    "pod_uid": owner["pod_uid"],
+                    "ownership_reasons": owner["reasons"],
+                    "holders": holders,
+                    "holders_omitted": len(owner["process_ids"]) - len(holders),
+                    "unresolved_reference_count": owner["unresolved_reference_count"],
+                }
+            view["candidates"].append(candidates[peer])
+        views[sid] = view
+    return views
+
+
 def build_report(details):
     """Read-only presentation: restoration, attribution and correlation are not repeated."""
     evidence = details.get("evidence", {})
@@ -236,6 +302,7 @@ def build_report(details):
         if owner(task)["id"] in process_ids
     }
     selected_sockets = {row["socket_id"] for row in references}
+    peer_views = summarize_peers(evidence, selected_sockets)
     socket_ids = {key: f"socket-{index}" for index, key in enumerate(sorted(selected_sockets), 1)}
     selected_ns = {tasks[key].get("network_namespace_id") for key in active_tasks}
     selected_ns.update(row.get("network_namespace_id") for row in owners.values())
@@ -284,6 +351,7 @@ def build_report(details):
             "remote_endpoint": row.get("remote_endpoint"),
             "network_namespace_id": ns_ids.get(row.get("network_namespace_id")),
             "references": refs_by_socket[key],
+            "peer": peer_views[key],
             "evidence_id": key,
         }
         if row.get("family") == 1:
@@ -316,6 +384,7 @@ def build_report(details):
             "kernel": details.get("kernel_status", "pending"),
             "user_memory": user.get("status", "pending"),
             "correlation": links.get("status", "not_run"),
+            "socket_peers": evidence.get("socket_peers", {}).get("status", "not_run"),
         },
         "summary": {
             "containers_with_sockets": len(
@@ -333,6 +402,16 @@ def build_report(details):
             "socket_clues": len(user_view["socket_clues"]),
             "process_candidates": len(user_view["process_candidates"]),
             "uncertain_target_tasks": uncertain,
+            "socket_peer_statuses": dict(
+                sorted(Counter(p["status"] for p in peer_views.values()).items())
+            ),
+            "matched_other_pods": len(
+                {
+                    p["pod_uid"]
+                    for p in peer_views.values()
+                    if p["status"] == "matched" and p["pod_uid"] and p["pod_uid"] != uid
+                }
+            ),
         },
         "processes": processes,
         "sockets": sockets,
@@ -357,6 +436,7 @@ def build_report(details):
                 "memory candidates and literal endpoint agreement; "
                 "not proof of use or simultaneous communication"
             ),
+            "socket_peers": evidence.get("socket_peers", {}).get("scope", "not_run"),
             "evidence_ids": (
                 "socket/task/netns IDs resolve in analysis-details.json; "
                 "core/clue IDs in user-evidence.json"

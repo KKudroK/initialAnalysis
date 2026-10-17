@@ -13,6 +13,7 @@ from .identity import K8sContext
 from .io import AnalysisError, fingerprint, sha256, write_json
 from .normalize import normalize
 from .reporting import build_report
+from .socket_peers import match_socket_peers
 from .symbols import generate_symbols
 from .user_memory import analyze_inputs
 
@@ -147,6 +148,9 @@ def analyze(
                 raw = run_backend(dump, output, features, scan_tasks, limit, backend_timeout)
                 stage = "normalize"
                 evidence = normalize(raw, report["input"]["sha256"], context)
+                stage = "socket_peers"
+                progress("복원된 양쪽 소켓의 주소·프로토콜과 프로세스 귀속을 대조합니다.")
+                evidence["socket_peers"] = match_socket_peers(evidence)
                 report["backend"] = {
                     "artifact": "kernel-evidence.json",
                     "metadata": raw.get("metadata", {}),
