@@ -16,6 +16,7 @@ from .normalize import normalize
 from .reporting import build_report
 from .socket_peers import match_socket_peers
 from .symbols import generate_symbols
+from .triage import build_triage_report
 from .user_memory import analyze_inputs
 
 
@@ -295,4 +296,5 @@ def analyze(
             "size": details_path.stat().st_size,
         }
         write_json(output / "report.json", focused)
+        write_json(output / "triage.json", build_triage_report(focused))
     return report, exit_code

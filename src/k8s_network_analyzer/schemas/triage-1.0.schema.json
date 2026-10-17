@@ -1,0 +1,212 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "report_type": {
+      "const": "pod_communications"
+    },
+    "status": {
+      "enum": [
+        "complete",
+        "partial",
+        "failed",
+        "interrupted",
+        "running"
+      ]
+    },
+    "target_pod": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "uid"
+      ],
+      "additionalProperties": false
+    },
+    "processes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "container_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pid": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "process_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "communications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/communication"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "container_id",
+          "pid",
+          "process_name",
+          "communications"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "report_type",
+    "status",
+    "target_pod",
+    "processes"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pod communication triage summary 1.0",
+  "description": "Memory snapshot relationships, not packet counts or complete history. Status per communication qualifies Pod attribution. Ambiguity is retained as a null Pod UID and candidate status. Hints do not establish resource names or application protocols.",
+  "$defs": {
+    "communication": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "enum": [
+            "TCP",
+            "UDP"
+          ]
+        },
+        "peer": {
+          "type": "object",
+          "properties": {
+            "pod_uid": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ip": {
+              "type": "string"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          },
+          "required": [
+            "pod_uid",
+            "ip",
+            "port"
+          ],
+          "additionalProperties": false
+        },
+        "status": {
+          "enum": [
+            "matched",
+            "candidate",
+            "unresolved"
+          ]
+        },
+        "via": {
+          "type": "object",
+          "properties": {
+            "ip": {
+              "type": "string"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          },
+          "required": [
+            "ip",
+            "port"
+          ],
+          "additionalProperties": false
+        },
+        "user_memory_hints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "url",
+                  "domain",
+                  "service_name"
+                ]
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "protocol",
+        "peer",
+        "status"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "matched"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "peer": {
+                "properties": {
+                  "pod_uid": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

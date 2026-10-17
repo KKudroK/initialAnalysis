@@ -47,16 +47,44 @@ k8s-net-analyze \
 
 | 파일 | 내용 |
 | --- | --- |
-| `report.json` | 선별 모듈용 Pod→Container→Process→Connection 관계와 인라인 상대 후보 (스키마 4.0) |
+| `report.json` | 종합 Pod 분석 보고서: 프로세스·소켓·흐름·상대 후보·사용자 단서 (기존 스키마 4.0 유지) |
+| `triage.json` | 선별 모듈 전달용: 프로세스별 상대 Pod/IP·Port·프로토콜과 귀속 판정 (별도 스키마 1.0) |
 | `analysis-details.json` | 전체 정규화 증거, 입력 해시, 도구·심볼 정보, 연계 결과, 상세 진단·산출물 해시 (기존 보고서 구조) |
 | `kernel-evidence.json` | 원래 task/socket/netns/conntrack 객체와 진단 |
 | `user-evidence.json` | Core·manifest 해시, ELF 범위·note, 통신 단서, 누락·제한 진단 |
 | `symbols/linux/kernel.json` | 해당 덤프에서 생성한 ISF |
 | `pakunoda.json`, `pakunoda.log`, `backend.log` | 생성·복원 단계별 기록 |
 
-### 선별 모듈 전달 형식 (4.0)
+### 선별 모듈 전달 파일 (triage 1.0)
 
-`report.json`은 선별 모듈이 직접 읽는 계약입니다. [JSON Schema](src/k8s_network_analyzer/schemas/report-4.0.schema.json)를 제공합니다. 실행 명령과 세 인자는 그대로이며, `target_pod.containers[].processes[].connections[]`를 순회해 상대와의 관계를 구성합니다.
+기존 실행 명령으로 분석하면 `report.json`·`analysis-details.json`과 함께 `triage.json`이 자동 생성됩니다. [JSON Schema](src/k8s_network_analyzer/schemas/triage-1.0.schema.json)를 제공합니다. 이미 복원·연계한 종합 보고서를 가공하므로 메모리 분석을 다시 수행하지 않습니다. 기존 보고서 구조와 Python `analyze()` 반환값은 변경하지 않습니다.
+
+```text
+schema_version: "1.0"
+report_type: "pod_communications"
+status: 전체 분석 상태
+target_pod: name, uid
+processes[]:
+  container_id, pid, process_name
+  communications[]:
+    protocol: TCP | UDP
+    peer: pod_uid, ip, port
+    status: matched | candidate | unresolved
+    via?: ip, port
+    user_memory_hints[]?: kind, value
+```
+
+- 상대 주소가 있는 TCP/UDP 소켓만 통신 목록으로 구성합니다. LISTEN, 상대 미지정 바인딩, UNIX 등은 종합 보고서에 유지합니다. 멀티캐스트·브로드캐스트 상대 주소도 보존하되 Pod 귀속은 확인된 경우에만 표시합니다. 같은 프로세스의 동일 상대·프로토콜·경유 주소·판정은 로컬 임시 포트나 FD가 달라도 한 건으로 묶습니다. 건수는 패킷·접속 횟수가 아닙니다.
+- `peer.ip/port`는 상대 endpoint입니다. 유일한 정상 NAT 흐름이 확인되면 변환된 상대 주소를 쓰고, 원래 상대 주소와 다를 때만 `via`에 원래 주소를 남깁니다. 서버 측 소켓에서도 해당 소켓 관점의 상대를 사용합니다. `via`가 반드시 K8s Service임을 뜻하지는 않습니다.
+- 통신별 `status`는 **상대 Pod 귀속** 판정입니다. `matched`는 복원 근거상 매칭, `candidate`는 후보, `unresolved`는 상대 Pod 미식별입니다. IP만 식별돼도 목록에 남습니다. UDP 바인딩 후보는 계속 `candidate`이며 수신 프로세스 확정으로 해석하지 않습니다.
+- 여러 Pod 후보·표시 한도·불완전한 소유 관계가 있으면 `pod_uid=null`로 남깁니다. NAT 흐름이 여러 개이거나 만료·검증 미완료이면 원래 상대 주소와 `candidate`를 전달합니다. 후보 중 하나를 임의 선택하지 않으며 전체 후보와 사유는 `report.json`에서 확인합니다. IP 자체는 Pod의 고유 식별자가 아닙니다.
+- `user_memory_hints`는 검증된 동일 프로세스에서 소켓 주소와 연결된 URL·도메인·서비스명만 중복 제거해 최대 3개 제공합니다. 연결되지 않은 문자열은 종합 보고서에 보존하고 통신 목록을 늘리지 않습니다. 단서는 실제 사용, 애플리케이션 프로토콜, K8s 리소스 이름을 확정하지 않습니다.
+
+최상위 `status`는 종합 보고서와 같습니다. `partial`이어도 개별 관계는 `matched`일 수 있습니다. 빈 `processes`는 전달 가능한 관계가 없다는 뜻이며, 통신이 전혀 없었다는 증명이 아닙니다. 대상 UID를 결정할 수 없거나 입력 덤프 변경이 감지되면 관계를 출력하지 않습니다. 전체 형식은 메모리 스냅샷의 관측 요약이며 완전한 과거 이력이나 접속 시작 방향을 뜻하지 않습니다. FD·namespace·증거 참조·진단은 기존 종합 보고서에서 조회합니다.
+
+### 종합 Pod 분석 보고서 (4.0)
+
+`report.json`은 기존 종합 분석 구조를 유지합니다. 선별 모듈에는 아래의 `triage.json`을 전달합니다. [JSON Schema](src/k8s_network_analyzer/schemas/report-4.0.schema.json)를 제공합니다. 실행 명령과 세 인자는 그대로이며, `target_pod.containers[].processes[].connections[]`를 순회해 상대와의 관계를 구성합니다.
 
 ```text
 schema_version, report_type, status
@@ -78,7 +106,7 @@ user_memory: status, core_count, matched_core_count, omitted_clue_occurrences,
 artifacts: 상세 파일별 sha256, size
 ```
 
-선별 모듈에서는 다음 기준으로 읽습니다.
+종합 보고서의 필드는 다음 의미를 가집니다.
 
 - **대상과 상대**: 대상 Pod·Container·Process는 상위 객체에, 상대 리소스·컨테이너·프로세스는 `peer.matches[]`에 직접 들어갑니다. **`peer_id`는 생성하지 않습니다.** 이름·UID가 복원되지 않으면 `null`입니다. Service VIP를 발견해도 Service 이름·UID를 추정하지 않습니다.
 - **관측 주소와 NAT**: `local_endpoint`·`remote_endpoint`는 대상 소켓의 원래 주소입니다. `flow.matches[].peer_endpoint`는 해당 소켓 관점의 반대편 주소이며, NAT가 있으면 `nat`에 DNAT/SNAT 여부와 frontend/backend를 함께 제공합니다. 원래 VIP를 백엔드 IP로 덮어쓰지 않습니다. NAT가 없으면 `nat=null`입니다.
