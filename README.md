@@ -28,7 +28,7 @@ k8s-net-analyze \
 
 커널 입력은 Linux **x86-64**의 LiME/raw/kernel ELF, 사용자 입력은 Linux x86-64 ELF64 Core입니다. 출력 디렉터리는 새 경로여야 합니다. 원본 덤프는 수정하지 않습니다. 심볼 생성 제한 시간은 600초, 커널 분석은 900초, 객체 순회 한도는 100,000개로 내부 기본값을 사용합니다.
 
-커널 분석 범위는 연결된 task와 스레드의 FD 소켓 및 관련 네트워크 네임스페이스입니다. hostNetwork의 공유 네임스페이스를 특정 컨테이너 전용으로 귀속하지 않습니다.
+커널 분석 범위는 연결된 task와 스레드의 FD 소켓, 관련 네트워크 네임스페이스 및 호스트를 포함한 conntrack 테이블입니다. hostNetwork의 공유 네임스페이스를 특정 컨테이너 전용으로 귀속하지 않습니다.
 
 커널 분석의 Container·Pod 식별은 각 task의 cgroup v1/v2 membership을 기준으로 합니다. `containerd-shim`을 포함한 프로세스의 사용자 메모리·실행 인자를 읽거나 조상 프로세스의 ID를 상속하지 않습니다. cgroup 정보가 누락·불완전하거나 충돌하면 귀속을 확정하지 않고 복원 가능한 FD·소켓 증거를 유지합니다. 스레드의 커널 `group_leader` 포인터는 증거 연계에 사용합니다.
 
@@ -40,7 +40,7 @@ k8s-net-analyze \
 2. 생성 ISF의 공식 6.2.0 스키마를 검증합니다. 별도 Volatility 프로세스에서 해당 ISF로 커널 주소 계층을 구성합니다.
 3. 참조 Docker 플러그인의 객체 추적 로직으로 소켓을 주소별 한 번 해석하고 FD 참조를 연결합니다.
 4. 자신의 cgroup v1/v2 membership에서 Pod UID·Container ID를 해석합니다.
-5. 노드 전체의 복원된 소켓을 재사용하여 반대 방향의 프로토콜·IP·Port와 FD 보유 프로세스의 cgroup 귀속을 대조합니다.
+5. 노드 전체의 복원된 소켓을 재사용하여 반대 방향의 프로토콜·IP·Port와 FD 보유 프로세스의 cgroup 귀속을 대조합니다. conntrack의 original/reply tuple로 DNAT·SNAT 전후 주소를 연결합니다.
 6. 제공된 ELF Core의 `PT_LOAD` 바이트에서 IP·Domain·URL·host/port/endpoint/service 설정을 추출합니다. 메모리 가상 주소, 파일 오프셋, 바이트 길이·SHA256을 함께 기록합니다.
 7. manifest와 ELF note, 커널 프로세스의 식별 정보를 대조한 뒤 기존 소켓 결과와 연결합니다. 두 입력 분기는 독립적이므로 커널 심볼 생성 실패 시에도 제공된 User Memory는 분석합니다.
 8. manifest의 Pod UID를 기준으로 최종 보고서를 구성하고 관련 상대 소켓만 함께 표시합니다. 전체 복원 결과는 별도 상세 파일에 유지합니다.
@@ -49,7 +49,7 @@ k8s-net-analyze \
 | --- | --- |
 | `report.json` | 대상 Pod의 프로세스·소켓·NetNS, 중복 제거한 사용자 단서, 상태·진단 요약 (스키마 2.0) |
 | `analysis-details.json` | 전체 정규화 증거, 입력 해시, 도구·심볼 정보, 연계 결과, 상세 진단·산출물 해시 (기존 보고서 구조) |
-| `kernel-evidence.json` | 원래 task/socket/netns 객체와 진단 |
+| `kernel-evidence.json` | 원래 task/socket/netns/conntrack 객체와 진단 |
 | `user-evidence.json` | Core·manifest 해시, ELF 범위·note, 통신 단서, 누락·제한 진단 |
 | `symbols/linux/kernel.json` | 해당 덤프에서 생성한 ISF |
 | `pakunoda.json`, `pakunoda.log`, `backend.log` | 생성·복원 단계별 기록 |
@@ -62,6 +62,7 @@ k8s-net-analyze \
 - `processes`: 소켓을 참조하는 프로세스의 PID·comm·Container ID입니다. 스레드는 커널 group leader 참조를 확인한 경우에만 묶습니다.
 - `sockets`: 중복 없는 소켓 객체, 프로토콜·상태·양쪽 endpoint, 소켓 netns와 대상 Pod의 `references`입니다. 참조마다 process ID·TID·FD·프로세스 netns를 보존합니다.
 - `sockets[].peer`: 반대 방향 소켓 대조 상태, 상대 Pod UID와 소켓 근거 ID, 후보 소켓의 주소·상태·netns 및 보유 프로세스의 PID/TID·Container ID·Pod UID입니다. 관련 상대의 정보만 이 필드에 표시하며 최상위 `processes`·`sockets`는 계속 대상 Pod 범위입니다.
+- `sockets[].nat`: conntrack 연계 상태, 선택된 상대 endpoint 및 관련 흐름의 original/reply tuple, 변환 전후 목적지, NAT 상태·응답 관측 여부·netns·zone입니다. `summary.nat_statuses`로 대상 소켓의 상태별 수를 확인합니다.
 - `network_namespaces`: 위 프로세스와 소켓이 참조하는 netns만 포함합니다.
 - `user_memory.cores`: 모든 분석 Core의 상태와 식별 정보 연계 결과입니다. 소켓이 없는 프로세스도 수집 요약에 남습니다.
 - `user_memory.socket_clues`: 동일 프로세스 검증 후 소켓의 literal IP 또는 IP:Port와 일치한 단서입니다.
@@ -83,7 +84,17 @@ k8s-net-analyze \
 
 후보 소켓은 대상 소켓당 최대 20개를 표시하고 전체 수·생략 여부를 함께 기록합니다. 후보별 프로세스 표시는 최대 20개이며 나머지는 `holders_omitted`와 상세 근거로 추적합니다. 표시 제한이나 중복 FD 때문에 모호한 관계를 유일한 매칭으로 승격하지 않습니다. `summary.socket_peer_statuses`는 대상 소켓의 상태별 수, `matched_other_pods`는 대상 Pod를 제외한 매칭 상대 Pod UID의 중복 제거 수입니다. 전체 대조 결과와 소유자 근거는 `analysis-details.json.evidence.socket_peers`에 있습니다.
 
-Service/NAT 전후 주소 변환, 상대 노드의 객체 복원, 과거 연결 복원은 수행하지 않습니다. 따라서 이번 테스트처럼 클라이언트가 Service IP를 참조하는 경우 서버의 Pod IP 소켓과 직접 일치하지 않을 수 있습니다. cgroup의 Pod UID를 Kubernetes Pod 이름으로 임의 변환하지 않습니다.
+### Service 경유 NAT 흐름 복원
+
+기존 실행 명령으로 Netfilter conntrack 분석도 자동 수행합니다. `nf_conntrack_hash → tuplehash → nf_conn`을 순회하며 호스트 netns의 흐름을 포함합니다. 커널 또는 `nf_conntrack` 모듈 심볼을 사용하고, 주소별 중복을 제거해 한 객체의 original/reply 방향을 함께 보존합니다. 객체 한도는 100,000개, 해시 버킷 한도는 1,048,576개이며 초과·손상·누락을 진단합니다.
+
+예를 들어 original이 `10.42.0.5:38308 → 10.43.59.53:8080`, reply가 `10.42.0.3:8080 → 10.42.0.5:38308`이면 DNAT 목적지 `10.42.0.3:8080`을 복원합니다. SNAT나 포트 변환도 양방향 tuple로 대조합니다. 소켓의 원래 endpoint를 덮어쓰지 않습니다.
+
+`nat.status=matched`는 관측된 흐름과 소켓의 유일한 연계이며, `peer.status=matched`에는 상대 소켓과 양쪽 FD/cgroup 귀속까지 필요합니다. UDP 서버가 wildcard/unconnected 소켓만 갖는 경우 흐름의 변환 목적지를 복원해도 해당 프로세스나 Pod로 확정하지 않습니다. `seen_reply`는 커널의 양방향 패킷 관측 비트이며, reply tuple 자체와 구분합니다. 프로세스의 특정 요청 성공이나 애플리케이션 응답 내용은 입증하지 않습니다.
+
+중복 흐름·zone·소켓, 불명확한 netns 경로, 불완전한 conntrack 순회, NAT 플래그와 tuple 불일치는 `candidate`로 남깁니다. 흐름 후보는 소켓당 최대 20개이며 생략 여부·전체 수를 기록합니다. 생략된 흐름이나 경쟁하는 후보 집합 때문에 상대 소켓 수를 확정할 수 없으면 `peer.candidate_count_is_lower_bound=true`로 표시합니다. 심볼·타입이 없으면 `unavailable`, 관련 흐름이 없으면 `unmatched`로 구분합니다. 부분 복원에서도 읽힌 tuple과 상대 소켓 후보를 보존하며, 전체 실행은 `partial`로 보고합니다.
+
+전체 원본 흐름은 `analysis-details.json.evidence.conntrack_flows`, 연계 결과는 `evidence.nat`에 있습니다. NAT로 갱신된 `evidence.socket_peers.by_socket`에는 기존 직접 대조 결과를 `direct_match`로 보존합니다. Kubernetes Service의 이름·UID는 NAT 정보만으로 확정하지 않습니다. 상대 노드의 객체, 만료된 과거 흐름, IPVS/eBPF 전용 테이블 및 여러 단계의 NAT 체인은 복원하지 않습니다.
 
 ### 전체 상세 증거
 
@@ -114,7 +125,7 @@ boot ID는 커널의 `sysctl_bootid` 심볼이 복원됐을 때 읽습니다. �
 - **아무 덤프에서나 심볼 생성이 보장되지는 않습니다.** BTF·kallsyms 등 필수 정보가 없거나 손상되면 중단합니다. 유사 커널 donor나 검증 우회로 진행하지 않습니다.
 - ISF 스키마 통과는 객체 배치의 완전한 정확성을 보증하지 않습니다. 로딩 실패·필드 읽기 실패·미지원 구조를 보고합니다. 생성 ISF에 덤프별 주소가 포함될 수 있어 다른 덤프에 재사용하지 않습니다.
 - FD로 도달 가능한 INET/INET6/UNIX 소켓을 우선 지원합니다. 고아 소켓·전체 TIME_WAIT·패킷 이력 수집은 포함하지 않습니다. 다른 family는 복원 가능한 공통 필드만 유지합니다.
-- endpoint는 저장된 소켓 상태입니다. 양쪽 소켓 대조는 동일 덤프에서 관측한 주소 조합·프로세스 귀속의 연계이며 성공한 통신이나 NAT 전후 관계를 단정하지 않습니다. 동적 수집 덤프 자체의 시점 불일치도 가능합니다.
+- endpoint는 저장된 소켓 상태입니다. NAT 전후 관계는 별도로 복원한 conntrack 근거를 사용합니다. 동적 수집 덤프 자체의 시점 불일치가 가능하며 전체 통신 이력을 의미하지 않습니다.
 - 문자열 추출은 ASCII와 UTF-8 텍스트 안의 ASCII 통신 토큰을 대상으로 합니다. UTF-16·압축/암호화 데이터·바이너리 애플리케이션 객체 해석은 포함하지 않습니다. 64 KiB 초과 문자열과 경계에서 끝이 확인되지 않는 문자열은 생략하고 진단을 남깁니다. 문자열 자체에도 오탐·잔존 데이터가 있을 수 있습니다.
 - 영향범위 그래프는 후속 선별 모듈의 범위입니다.
 - 출력에는 민감한 증거가 포함될 수 있습니다. 새 출력 디렉터리는 소유자 전용 권한으로 만들며, 결과를 Git에 포함하지 않습니다.
@@ -130,6 +141,6 @@ python -m build
 
 `src/k8s_network_analyzer/`에 커널 백엔드, ELF reader, 통신 단서 추출, 신원 대조, 보고서 가공, 파이프라인을 분리합니다. 로컬 자동 테스트로 cgroup 귀속, 공유 소켓, 합성 ELF Core, 입력 실패, PID 재사용·boot ID 충돌과 연계를 검증합니다. 사용자 메모리 접근을 차단한 모의 커널 객체로 cgroup 식별과 파이프라인 상태도 검증합니다. 보고서의 대상 Pod 제한, 다른 Pod 정보 제외, 중복 제거·생략 집계도 검사합니다. Ubuntu 26.04 x86-64 / Linux 7.0.0-30 / K3s 테스트 VM에서 수집한 커널 입력과 PodDump Core로 실제 분석을 검증했습니다. 테스트 코드·덤프·실행 결과는 이 저장소에 게시하지 않습니다. 다른 운영 커널·워크로드에 대한 검증은 별도로 필요합니다.
 
-시작 시각·boot ID 해석은 Linux의 [proc stat 구현](https://github.com/torvalds/linux/blob/v6.12/fs/proc/array.c), [boot ID 구현](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c)과 `ref/PodDump/src/identity.rs`, `corex/notes.rs`를 기준으로 합니다.
+시작 시각·boot ID 해석은 Linux의 [proc stat 구현](https://github.com/torvalds/linux/blob/v6.12/fs/proc/array.c), [boot ID 구현](https://github.com/torvalds/linux/blob/v6.12/drivers/char/random.c)과 `ref/PodDump/src/identity.rs`, `corex/notes.rs`를 기준으로 합니다. NAT 해석은 Linux의 [nf_conn 구조체](https://github.com/torvalds/linux/blob/v7.0/include/net/netfilter/nf_conntrack.h), [NAT tuple 갱신](https://github.com/torvalds/linux/blob/v7.0/net/netfilter/nf_nat_core.c), [conntrack 상태 비트](https://github.com/torvalds/linux/blob/v7.0/include/uapi/linux/netfilter/nf_conntrack_common.h)를 따릅니다.
 
 `ref/`, `tests/`, `AGENTS.md`는 로컬 작업 자료로 보존하며 저장소 게시에서 제외합니다. 실행에 필요한 MIT Docker 분석 코드는 `_vendor/docker/`에 포함했으며 `LICENSE`와 `SOURCE.json`에 출처·원본 SHA256·수정사항을 기록했습니다.

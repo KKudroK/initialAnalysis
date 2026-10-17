@@ -149,6 +149,23 @@ def normalize(raw: dict, snapshot: str, context: K8sContext) -> dict:
         "processes": processes,
         "sockets": sockets,
         "network_namespaces": namespaces,
+        "conntrack_flows": [
+            dict(
+                row,
+                id=object_id("conntrack", row["address"]),
+                network_namespace_id=known_ns.get(row.get("namespace")),
+            )
+            for row in raw.get("conntrack", [])
+        ],
+        "conntrack_status": (
+            "unavailable"
+            if any(u.get("feature") == "conntrack" for u in raw.get("unsupported", []))
+            else "partial"
+            if any(e.get("stage", "").startswith("conntrack.") for e in raw.get("errors", []))
+            else "complete"
+            if "conntrack" in raw.get("metadata", {}).get("enabled_features", [])
+            else "not_run"
+        ),
         "fd_references": references,
         "observations": observations,
         "issues": issues,

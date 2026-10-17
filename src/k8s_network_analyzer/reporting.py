@@ -198,11 +198,12 @@ def summarize_peers(evidence, selected_sockets):
         result = peers.get("by_socket", {}).get(sid, {})
         view = {
             "status": result.get("status", "not_run"),
-            "basis": peers.get("basis"),
+            "basis": result.get("basis", peers.get("basis")),
             "pod_uid": result.get("peer_pod_uid"),
             "socket_evidence_id": result.get("peer_socket_id"),
             "reasons": result.get("reasons", []),
             "candidate_count": result.get("candidate_count", 0),
+            "candidate_count_is_lower_bound": result.get("candidate_count_is_lower_bound", False),
             "candidates_truncated": result.get("candidates_truncated", False),
             "candidates": [],
         }
@@ -246,6 +247,57 @@ def summarize_peers(evidence, selected_sockets):
                     "unresolved_reference_count": owner["unresolved_reference_count"],
                 }
             view["candidates"].append(candidates[peer])
+        views[sid] = view
+    return views
+
+
+def summarize_nat(evidence, selected_sockets):
+    """Expose only flow evidence associated with target sockets, with raw tuples retained."""
+    nat = evidence.get("nat", {})
+    flows = {f["id"]: f for f in evidence.get("conntrack_flows", [])}
+    namespaces = {n["id"]: n for n in evidence.get("network_namespaces", [])}
+    views = {}
+    for sid in selected_sockets:
+        result = nat.get("by_socket", {}).get(sid, {"status": "not_run"})
+        view = {**result, "flow_candidates": []}
+        for candidate in result.get("flow_candidates", []):
+            flow = flows[candidate["flow_evidence_id"]]
+            flags = flow.get("status")
+
+            def flag(bit):
+                return bool(flags & (1 << bit)) if type(flags) is int else None
+
+            ns_id = flow.get("network_namespace_id")
+            reply = flow.get("reply", {})
+            original = flow.get("original", {})
+            view["flow_candidates"].append(
+                {
+                    **candidate,
+                    "original": original,
+                    "reply": reply,
+                    "frontend_endpoint": {
+                        "ip": original.get("destination_ip"),
+                        "port": original.get("destination_port"),
+                    },
+                    "translated_destination": {
+                        "ip": reply.get("source_ip"),
+                        "port": reply.get("source_port"),
+                    },
+                    "network_namespace": {
+                        "inode": namespaces.get(ns_id, {}).get("inode"),
+                        "is_host": namespaces.get(ns_id, {}).get("is_initial"),
+                        "evidence_id": ns_id,
+                    },
+                    "zone": flow.get("zone"),
+                    "dnat": flag(5),
+                    "snat": flag(4),
+                    "seen_reply": flag(1),
+                    "confirmed": flag(3),
+                    "dying": flag(9),
+                    "status_bits": flags,
+                    "service_identity": "unresolved",
+                }
+            )
         views[sid] = view
     return views
 
@@ -303,6 +355,7 @@ def build_report(details):
     }
     selected_sockets = {row["socket_id"] for row in references}
     peer_views = summarize_peers(evidence, selected_sockets)
+    nat_views = summarize_nat(evidence, selected_sockets)
     socket_ids = {key: f"socket-{index}" for index, key in enumerate(sorted(selected_sockets), 1)}
     selected_ns = {tasks[key].get("network_namespace_id") for key in active_tasks}
     selected_ns.update(row.get("network_namespace_id") for row in owners.values())
@@ -352,6 +405,7 @@ def build_report(details):
             "network_namespace_id": ns_ids.get(row.get("network_namespace_id")),
             "references": refs_by_socket[key],
             "peer": peer_views[key],
+            "nat": nat_views[key],
             "evidence_id": key,
         }
         if row.get("family") == 1:
@@ -385,6 +439,7 @@ def build_report(details):
             "user_memory": user.get("status", "pending"),
             "correlation": links.get("status", "not_run"),
             "socket_peers": evidence.get("socket_peers", {}).get("status", "not_run"),
+            "nat": evidence.get("nat", {}).get("status", "not_run"),
         },
         "summary": {
             "containers_with_sockets": len(
@@ -405,6 +460,7 @@ def build_report(details):
             "socket_peer_statuses": dict(
                 sorted(Counter(p["status"] for p in peer_views.values()).items())
             ),
+            "nat_statuses": dict(sorted(Counter(n["status"] for n in nat_views.values()).items())),
             "matched_other_pods": len(
                 {
                     p["pod_uid"]
@@ -437,8 +493,9 @@ def build_report(details):
                 "not proof of use or simultaneous communication"
             ),
             "socket_peers": evidence.get("socket_peers", {}).get("scope", "not_run"),
+            "nat": evidence.get("nat", {}).get("scope", "not_run"),
             "evidence_ids": (
-                "socket/task/netns IDs resolve in analysis-details.json; "
+                "socket/task/netns/conntrack IDs resolve in analysis-details.json; "
                 "core/clue IDs in user-evidence.json"
             ),
         },

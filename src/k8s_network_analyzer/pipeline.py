@@ -11,6 +11,7 @@ from pathlib import Path
 from .correlate import correlate
 from .identity import K8sContext
 from .io import AnalysisError, fingerprint, sha256, write_json
+from .nat import correlate_nat
 from .normalize import normalize
 from .reporting import build_report
 from .socket_peers import match_socket_peers
@@ -64,7 +65,7 @@ def analyze(
     symbol_timeout=600,
     backend_timeout=900,
     interfaces=False,
-    conntrack=False,
+    conntrack=True,
     scan_tasks=False,
     limit=100000,
     user_cores=(),
@@ -139,7 +140,7 @@ def analyze(
                 progress("Pakunoda로 덤프 전용 ISF를 생성·검증합니다.")
                 report["symbols"] = generate_symbols(dump, output, symbol_timeout)
                 stage = "backend"
-                progress("Volatility로 프로세스·소켓·네트워크 네임스페이스를 복원합니다.")
+                progress("Volatility로 프로세스·소켓·네트워크 네임스페이스·conntrack을 복원합니다.")
                 features = {"sockets"}
                 if interfaces:
                     features.add("interfaces")
@@ -151,6 +152,9 @@ def analyze(
                 stage = "socket_peers"
                 progress("복원된 양쪽 소켓의 주소·프로토콜과 프로세스 귀속을 대조합니다.")
                 evidence["socket_peers"] = match_socket_peers(evidence)
+                stage = "nat"
+                progress("conntrack의 NAT 전후 흐름을 소켓·Pod 귀속 정보와 연결합니다.")
+                evidence["nat"] = correlate_nat(evidence, evidence["socket_peers"])
                 report["backend"] = {
                     "artifact": "kernel-evidence.json",
                     "metadata": raw.get("metadata", {}),
@@ -219,6 +223,7 @@ def analyze(
                 "processes",
                 "sockets",
                 "network_namespaces",
+                "conntrack_flows",
                 "fd_references",
                 "observations",
                 "pods",

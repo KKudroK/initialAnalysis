@@ -64,6 +64,7 @@
     "Container ID recognition extended to Kubernetes cgroupfs/systemd paths; collection policy overridden in backend.py",
     "Network identity uses task-own cgroup membership only; runtime argv reads and shim ancestry inference removed, kernel group_leader links retained",
     "FD holders retain task address and layer, including shared FD-table cache hits",
-    "Socket parser cache keyed by sock address, in addition to original file/FD-table caches"
+    "Socket parser cache keyed by sock address, in addition to original file/FD-table caches",
+    "Conntrack collection includes host namespaces, zone/status evidence, bounded chunked hash traversal and nulls-list consistency diagnostics; container interface scope remains separate"
   ]
 }

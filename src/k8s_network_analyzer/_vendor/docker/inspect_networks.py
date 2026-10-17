@@ -469,23 +469,37 @@ def conntrack_collect(c, unsupported):
     def scan():
         address = int(c.obj("pointer", found[names[0]]))
         count = int(c.obj("unsigned int", found[names[1]]))
-        if not address or count <= 0:
-            raise ValueError("NULL conntrack hash or nonpositive bucket count")
-        heads = c.array(address, "hlist_nulls_head", count)
+        if not address or not 0 < count <= 1048576:
+            raise ValueError("NULL conntrack hash or invalid/excessive bucket count")
+        head_size = c.kernel.get_type("hlist_nulls_head").size
+
+        def heads():
+            # Large hosts can have more buckets than the object traversal limit.
+            chunk = min(c.limit, 4096)
+            for start in range(0, count, chunk):
+                values = c.array(
+                    address + start * head_size,
+                    "hlist_nulls_head",
+                    min(chunk, count - start),
+                )
+                for index, head in enumerate(values, start):
+                    yield index, head
         entry_offset = c.kernel.get_type(
             "nf_conntrack_tuple_hash"
         ).relative_child_offset("hnnode")
         tuples_offset = c.kernel.get_type("nf_conn").relative_child_offset("tuplehash")
         tuple_size = c.kernel.get_type("nf_conntrack_tuple_hash").size
-        all_seen = set()
-        for head in heads:
+        all_seen, all_links = set(), set()
+        limit_reached = False
+        for bucket_index, head in heads():
 
-            def bucket(*, head=head):
-                link, seen = (int(head.first), set())
+            def bucket(*, head=head, bucket_index=bucket_index):
+                nonlocal limit_reached
+                link = int(head.first)
                 while link and (not link & 1):
-                    if link in seen or len(seen) >= c.limit:
-                        raise ValueError("conntrack cycle or limit")
-                    seen.add(link)
+                    if link in all_links:
+                        raise ValueError("conntrack cycle or node shared across buckets")
+                    all_links.add(link)
                     entry = c.obj("nf_conntrack_tuple_hash", link - entry_offset)
                     direction = int(entry.tuple.dst.dir)
                     if direction not in (0, 1):
@@ -497,14 +511,17 @@ def conntrack_collect(c, unsupported):
                     link = int(entry.hnnode.next)
                     if ct.vol.offset in all_seen:
                         continue
+                    if len(all_seen) >= c.limit:
+                        limit_reached = True
+                        raise ValueError("conntrack object limit")
                     all_seen.add(ct.vol.offset)
 
                     def record(*, ct=ct):
                         namespace = c.net_pointer(ct.ct_net)
                         if not namespace:
                             raise ValueError("NULL conntrack namespace")
-                        if hex(namespace) not in c.context_namespaces:
-                            return
+                        # Service DNAT normally belongs to the node's initial netns.
+                        # Flow scope is independent of container FD ownership.
                         status = int(ct.status)
                         original, reply = (ct.tuplehash[0].tuple, ct.tuplehash[1].tuple)
                         if (int(original.dst.dir), int(reply.dst.dir)) != (0, 1):
@@ -514,6 +531,13 @@ def conntrack_collect(c, unsupported):
                             int(reply.dst.protonum),
                         ):
                             raise ValueError("conntrack tuple family/protocol mismatch")
+                        zone = {"id": 0, "direction": 3, "flags": 0}
+                        if ct.has_member("zone"):
+                            zone = {
+                                "id": int(ct.zone.id),
+                                "direction": int(ct.zone.dir),
+                                "flags": int(ct.zone.flags),
+                            }
                         rows.append(
                             {
                                 "address": hex(ct.vol.offset),
@@ -523,6 +547,10 @@ def conntrack_collect(c, unsupported):
                                 ),
                                 "reply": conntrack_tuple_data(c, ct.tuplehash[1].tuple),
                                 "status": status,
+                                "zone": zone,
+                                "seen_reply": bool(status & 1 << 1),
+                                "confirmed": bool(status & 1 << 3),
+                                "dying": bool(status & 1 << 9),
                                 "snat": bool(status & 1 << 4),
                                 "dnat": bool(status & 1 << 5),
                                 "source": "nf_conntrack_hash -> tuplehash -> nf_conn",
@@ -533,7 +561,14 @@ def conntrack_collect(c, unsupported):
 
                     c.read("conntrack.entry", ct, record)
 
+                if not link or link >> 1 != bucket_index:
+                    raise ValueError(
+                        f"conntrack hash terminator mismatch: bucket={bucket_index}, marker={hex(link)}"
+                    )
+
             c.read("conntrack.bucket", head, bucket)
+            if limit_reached:
+                break
 
     c.read("conntrack.hash", found, scan)
     return rows
@@ -1398,7 +1433,7 @@ class Collector(artifact_core.CollectionSession):
             ns["is_initial"] = ns["address"] == self.init_net_address
             ns["initial_identity_known"] = self.init_net_address is not None
             if (
-                features & {"interfaces", "conntrack"}
+                "interfaces" in features
                 and ns["address"] in members
                 and (ns["is_initial"] or not ns["initial_identity_known"])
             ):
@@ -1471,7 +1506,7 @@ class Collector(artifact_core.CollectionSession):
                 "kernel_virtual_offset": hex(self.kernel.offset),
                 "traversal_limit": self.limit,
                 "identity_policy": "complete unique own-cgroup ID only; no runtime argv, ancestry or shared-namespace inference; kernel group_leader validates thread links",
-                "collection_scope": "FD holders across tasks for sharing evidence; interface/conntrack context restricted to confirmed non-host container namespaces",
+                "collection_scope": "FD holders across tasks; interfaces restricted to confirmed non-host container namespaces; conntrack hash includes host and other network namespaces",
                 "snapshot_limit": "live acquisition may smear time; successful parsing is not exhaustive coverage",
             },
             "conntrack": flow_rows,
