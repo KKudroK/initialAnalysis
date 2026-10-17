@@ -246,7 +246,15 @@ def summarize_peers(evidence, selected_sockets):
                     "holders_omitted": len(owner["process_ids"]) - len(holders),
                     "unresolved_reference_count": owner["unresolved_reference_count"],
                 }
-            view["candidates"].append(candidates[peer])
+            info = result.get("candidate_details", {}).get(peer, {})
+            view["candidates"].append(
+                {
+                    **candidates[peer],
+                    "match_basis": info.get("basis", [view["basis"]]),
+                    "match_reasons": info.get("reasons", []),
+                    "interface_evidence_id": info.get("interface_evidence_id"),
+                }
+            )
         views[sid] = view
     return views
 
@@ -302,7 +310,7 @@ def summarize_nat(evidence, selected_sockets):
     return views
 
 
-def build_report(details):
+def build_socket_report(details):
     """Read-only presentation: restoration, attribution and correlation are not repeated."""
     evidence = details.get("evidence", {})
     user = details.get("user_memory", {})
@@ -500,3 +508,10 @@ def build_report(details):
             ),
         },
     }
+
+
+def build_report(details):
+    """Public schema 3 relation contract, based on the same selected evidence."""
+    from .relations import build_relation_report
+
+    return build_relation_report(build_socket_report(details), details)

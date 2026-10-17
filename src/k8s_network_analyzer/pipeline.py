@@ -64,7 +64,7 @@ def analyze(
     context_path=None,
     symbol_timeout=600,
     backend_timeout=900,
-    interfaces=False,
+    interfaces=True,
     conntrack=True,
     scan_tasks=False,
     limit=100000,

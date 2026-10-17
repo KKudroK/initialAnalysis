@@ -4,12 +4,14 @@ from collections import defaultdict
 from itertools import islice
 
 from .socket_peers import MAX_CANDIDATES, endpoint_key
+from .udp_peers import UdpBindings
 
 BASIS = "conntrack_original_reply_tuple_and_fd_cgroup_ownership"
 SCOPE = (
     "same-dump Netfilter original/reply tuples including host netns; DNAT/SNAT mappings, "
     "not Kubernetes Service object identity; reply tuple alone is not proof of reply traffic; "
-    "expired flows, IPVS/eBPF-specific tables and multi-hop NAT chains are not reconstructed"
+    "expired/dying flows are residual candidates; IPVS/eBPF-specific tables "
+    "and multi-hop NAT chains are not reconstructed"
 )
 
 
@@ -64,6 +66,54 @@ def flow_keys(flow):
         if original == reply:
             reasons.append("conntrack_direction_ambiguous")
     return original, reply, sorted(set(reasons))
+
+
+def flow_error_scope(evidence):
+    audit = evidence.get("conntrack_audit", {})
+    damaged = {a for e in audit.get("errors", []) for a in e.get("flow_addresses", [])}
+    keys = set()
+    for flow in evidence.get("conntrack_flows", []):
+        if flow.get("address") in damaged:
+            keys.update(tuple_key(flow.get(d, {}))[0] for d in ("original", "reply"))
+    keys.discard(None)
+    return {
+        "damaged": damaged,
+        "keys": keys,
+        "has_errors": bool(audit.get("errors")),
+        "unknown": bool(
+            audit.get("unknown_scope")
+            or any(not e.get("bounded") for e in audit.get("errors", []))
+            or (not audit and evidence.get("conntrack_status") != "complete")
+        ),
+    }
+
+
+def assess_flow(flow, scope):
+    """Constant-time per-flow assessment after indexing damaged tuples once."""
+    integrity = flow.get("integrity", {})
+    lifetime = flow.get("expiry", {}).get("status", "unavailable")
+    reasons = list(integrity.get("reasons", []))
+    if integrity.get("status") != "valid":
+        reasons.append("flow_integrity_" + integrity.get("status", "unavailable"))
+    if lifetime != "active":
+        reasons.append("conntrack_expiry_" + lifetime)
+    overlaps = any(tuple_key(flow.get(d, {}))[0] in scope["keys"] for d in ("original", "reply"))
+    if integrity.get("status") == "invalid" or flow.get("address") in scope["damaged"] or overlaps:
+        impact = "affected"
+    elif scope["unknown"]:
+        impact = "unknown"
+    elif scope["has_errors"]:
+        impact = "unrelated"
+    else:
+        impact = "none"
+    if impact in {"affected", "unknown"}:
+        reasons.append("conntrack_collection_" + impact)
+    return {
+        "integrity": integrity.get("status", "unavailable"),
+        "expiry": lifetime,
+        "collection_impact": impact,
+        "reasons": sorted(set(reasons)),
+    }
 
 
 def namespace_reasons(flow, socket, namespaces):
@@ -131,6 +181,9 @@ def correlate_nat(evidence, peers):
             socket_index[key[:5]].append(sid)
 
     flows, keys, flow_concerns, flow_index = {}, {}, {}, defaultdict(list)
+    assessments = {}
+    nat_count = 0
+    error_scope = flow_error_scope(evidence)
     for flow in evidence.get("conntrack_flows", []):
         original, reply, reasons = flow_keys(flow)
         flags = flow.get("status")
@@ -138,14 +191,19 @@ def correlate_nat(evidence, peers):
         changed = (
             original and reply and original != (reply[0], reply[3], reply[4], reply[1], reply[2])
         )
-        if not nat_flag and not changed:
+        if not nat_flag and not changed and not (original or reply):
             continue
+        nat_count += bool(nat_flag or changed)
         fid = flow["id"]
+        assessments[fid] = assess_flow(flow, error_scope)
+        reasons.extend(assessments[fid]["reasons"])
         flows[fid], keys[fid], flow_concerns[fid] = flow, (original, reply), reasons
         for direction, key in enumerate((original, reply)):
             if key:
                 flow_index[key].append((fid, direction))
 
+    bindings = UdpBindings(evidence)
+    bucket_cache, union_cache = {}, {}
     results = {}
     for sid, socket in sorted(sockets.items()):
         result = {
@@ -170,16 +228,16 @@ def correlate_nat(evidence, peers):
             candidate_count=len(bucket), candidates_truncated=len(bucket) > MAX_CANDIDATES
         )
         if not bucket:
-            result["reasons"] = ["no_nat_flow_observed"]
+            result["reasons"] = ["no_conntrack_flow_observed"]
             continue
         reasons = [f"source_{r}" for r in owners[sid]["reasons"]]
-        if status != "complete":
-            reasons.append("conntrack_collection_incomplete")
         if len(bucket) != 1:
             reasons.append("multiple_conntrack_flows_or_directions")
         if len(socket_index[key]) != 1:
             reasons.append("multiple_source_sockets")
         candidates, peer_reasons, counted_keys = set(), [], set()
+        candidate_buckets = []
+        candidate_details = {}
         candidate_count = 0
         for fid, direction in islice(bucket, MAX_CANDIDATES):
             flow = flows[fid]
@@ -190,20 +248,39 @@ def correlate_nat(evidence, peers):
                     "flow_evidence_id": fid,
                     "socket_direction": "original" if direction == 0 else "reply",
                     "reasons": sorted(set(concerns)),
+                    "assessment": assessments[fid],
                 }
             )
             other = keys[fid][1 - direction]
-            peer_bucket = socket_index.get(other, ())
-            count = len(peer_bucket) - (1 if other == key else 0)
-            if other not in counted_keys:
-                candidate_count += count
-                counted_keys.add(other)
+            bound = bindings.lookup(other, socket.get("network_namespace_id"))
+            cache_key = (other, socket.get("network_namespace_id"))
+            if cache_key not in bucket_cache:
+                exact = socket_index.get(other, ())
+                bucket_cache[cache_key] = sorted(set(exact) | set(bound)) if bound else exact
+            peer_bucket = bucket_cache[cache_key]
+            if cache_key not in counted_keys:
+                candidate_buckets.append(peer_bucket)
+                counted_keys.add(cache_key)
             for peer in islice((p for p in peer_bucket if p != sid), MAX_CANDIDATES):
                 candidates.add(peer)
+                if peer in bound:
+                    candidate_details[peer] = dict(
+                        bound[peer], basis=["nat_backend_endpoint", *bound[peer]["basis"]]
+                    )
+                    peer_reasons.extend(bound[peer]["reasons"])
                 peer_reasons.extend(f"peer_{r}" for r in owners[peer]["reasons"])
                 peer_reasons.extend(namespace_reasons(flow, sockets[peer], namespaces))
-                if sockets[peer].get("state") != 1:
+                if peer not in bound and sockets[peer].get("state") != 1:
                     peer_reasons.append("peer_socket_not_established_or_connected")
+        if len(candidate_buckets) == 1:
+            candidate_count = len(candidate_buckets[0]) - int(
+                any(other == key for other, _ in counted_keys)
+            )
+        elif candidate_buckets:
+            union_key = frozenset(counted_keys)
+            if union_key not in union_cache:
+                union_cache[union_key] = set().union(*candidate_buckets)
+            candidate_count = len(union_cache[union_key]) - int(sid in union_cache[union_key])
         result.update(status="candidate" if reasons else "matched", reasons=sorted(set(reasons)))
         if result["status"] == "matched":
             fid, direction = bucket[0]
@@ -224,10 +301,15 @@ def correlate_nat(evidence, peers):
             owners,
             incomplete=result["candidates_truncated"],
         )
+        peers["by_socket"][sid]["candidate_details"] = {
+            **peers["by_socket"][sid]["direct_match"].get("candidate_details", {}),
+            **candidate_details,
+        }
     if flows:
         peers["scope"] = (
             "same-dump direct or Netfilter NAT tuple association with FD/cgroup owners; "
-            "duplicates, incomplete conntrack scans and uncertain holders remain candidates; "
+            "duplicates, unbounded scan errors, invalid/expired flows and uncertain holders "
+            "remain candidates; "
             "not proof of traffic by a particular process or complete historical communication; "
             "flow state and original direct-match evidence are retained separately"
         )
@@ -236,7 +318,8 @@ def correlate_nat(evidence, peers):
         "basis": BASIS,
         "by_socket": results,
         "flow_issues": {fid: reasons for fid, reasons in flow_concerns.items() if reasons},
-        "nat_flow_count": len(flows),
+        "nat_flow_count": nat_count,
+        "flow_count": len(flows),
         "candidate_limit_per_socket": MAX_CANDIDATES,
         "scope": SCOPE,
     }

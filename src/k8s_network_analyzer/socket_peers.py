@@ -5,6 +5,7 @@ from collections import defaultdict
 from itertools import islice
 
 from .identity import CURRENT_TASKS
+from .udp_peers import UdpBindings
 
 MAX_CANDIDATES = 20
 TCP_ACTIVE_STATES = {1, 2, 3, 4, 5, 8, 9, 11, 12}
@@ -116,6 +117,8 @@ def match_socket_peers(evidence):
                 "tcp_not_established" if key[0] == 6 else "udp_connected_state_unverified"
             )
 
+    bindings = UdpBindings(evidence)
+    bucket_cache = {}
     results = {}
     for sid in sorted(sockets):
         row = {
@@ -132,19 +135,29 @@ def match_socket_peers(evidence):
             continue
         key = keys[sid]
         reverse = (key[0], key[3], key[4], key[1], key[2], key[5])
-        bucket = index.get(reverse, ())
+        bound = bindings.lookup(reverse, sockets[sid].get("network_namespace_id"))
+        scope_key = (reverse, sockets[sid].get("network_namespace_id"))
+        if scope_key not in bucket_cache:
+            exact = index.get(reverse, ())
+            bucket_cache[scope_key] = sorted(set(exact) | set(bound)) if bound else exact
+        bucket = bucket_cache[scope_key]
         count = len(bucket) - (1 if key == reverse else 0)
         if not count:
             row["reasons"] = ["no_reverse_socket_observed"]
             continue
         candidates = list(islice((peer for peer in bucket if peer != sid), MAX_CANDIDATES))
+        row["candidate_details"] = {peer: bound[peer] for peer in candidates if peer in bound}
         reasons = [f"source_{reason}" for reason in concerns[sid]]
         if len(index[key]) > 1:
             reasons.append("multiple_forward_sockets")
         if count > 1:
             reasons.append("multiple_reverse_sockets")
         for peer in candidates:
-            reasons.extend(f"peer_{reason}" for reason in concerns[peer])
+            if peer in bound:
+                reasons.extend(bound[peer]["reasons"])
+                reasons.extend(f"peer_{reason}" for reason in owners[peer]["reasons"])
+            else:
+                reasons.extend(f"peer_{reason}" for reason in concerns[peer])
         row.update(
             status="candidate" if reasons else "matched",
             candidate_socket_ids=candidates,
@@ -161,7 +174,8 @@ def match_socket_peers(evidence):
         "owners": owners,
         "candidate_limit_per_socket": MAX_CANDIDATES,
         "scope": (
-            "same-dump TCP/connected-UDP endpoint agreement; duplicate tuples and uncertain "
+            "same-dump TCP/connected-UDP endpoint agreement and UDP binding candidates; "
+            "duplicate tuples and uncertain "
             "holders remain candidates; not proof of traffic, routing or historical communication; "
             "no NAT/Service translation; missing peers do not establish absence or externality"
         ),

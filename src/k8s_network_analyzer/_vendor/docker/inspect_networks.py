@@ -191,6 +191,12 @@ def sockets_read_sock(c, sk, source):
         "socket_type": int(sk.sk_type),
         "protocol_number": int(sk.sk_protocol),
     }
+    if row["protocol_number"] == 17:
+        for output, field in (("bound_device_if", "skc_bound_dev_if"),
+                              ("reuse_port", "skc_reuseport"),
+                              ("ipv6_only", "skc_ipv6only")):
+            row[output] = c.read("socket.udp_option", sk,
+                                 lambda field=field: int(common.member(field)))
     if row["family"] in (2, 10):
         inet = sk.cast("inet_sock")
         row.update(
@@ -466,112 +472,9 @@ def conntrack_collect(c, unsupported):
         )
         return rows
 
-    def scan():
-        address = int(c.obj("pointer", found[names[0]]))
-        count = int(c.obj("unsigned int", found[names[1]]))
-        if not address or not 0 < count <= 1048576:
-            raise ValueError("NULL conntrack hash or invalid/excessive bucket count")
-        head_size = c.kernel.get_type("hlist_nulls_head").size
+    from k8s_network_analyzer.conntrack import collect_hash
 
-        def heads():
-            # Large hosts can have more buckets than the object traversal limit.
-            chunk = min(c.limit, 4096)
-            for start in range(0, count, chunk):
-                values = c.array(
-                    address + start * head_size,
-                    "hlist_nulls_head",
-                    min(chunk, count - start),
-                )
-                for index, head in enumerate(values, start):
-                    yield index, head
-        entry_offset = c.kernel.get_type(
-            "nf_conntrack_tuple_hash"
-        ).relative_child_offset("hnnode")
-        tuples_offset = c.kernel.get_type("nf_conn").relative_child_offset("tuplehash")
-        tuple_size = c.kernel.get_type("nf_conntrack_tuple_hash").size
-        all_seen, all_links = set(), set()
-        limit_reached = False
-        for bucket_index, head in heads():
-
-            def bucket(*, head=head, bucket_index=bucket_index):
-                nonlocal limit_reached
-                link = int(head.first)
-                while link and (not link & 1):
-                    if link in all_links:
-                        raise ValueError("conntrack cycle or node shared across buckets")
-                    all_links.add(link)
-                    entry = c.obj("nf_conntrack_tuple_hash", link - entry_offset)
-                    direction = int(entry.tuple.dst.dir)
-                    if direction not in (0, 1):
-                        raise ValueError("invalid conntrack direction")
-                    ct = c.obj(
-                        "nf_conn",
-                        entry.vol.offset - tuples_offset - direction * tuple_size,
-                    )
-                    link = int(entry.hnnode.next)
-                    if ct.vol.offset in all_seen:
-                        continue
-                    if len(all_seen) >= c.limit:
-                        limit_reached = True
-                        raise ValueError("conntrack object limit")
-                    all_seen.add(ct.vol.offset)
-
-                    def record(*, ct=ct):
-                        namespace = c.net_pointer(ct.ct_net)
-                        if not namespace:
-                            raise ValueError("NULL conntrack namespace")
-                        # Service DNAT normally belongs to the node's initial netns.
-                        # Flow scope is independent of container FD ownership.
-                        status = int(ct.status)
-                        original, reply = (ct.tuplehash[0].tuple, ct.tuplehash[1].tuple)
-                        if (int(original.dst.dir), int(reply.dst.dir)) != (0, 1):
-                            raise ValueError("conntrack tuple direction pair mismatch")
-                        if (int(original.src.l3num), int(original.dst.protonum)) != (
-                            int(reply.src.l3num),
-                            int(reply.dst.protonum),
-                        ):
-                            raise ValueError("conntrack tuple family/protocol mismatch")
-                        zone = {"id": 0, "direction": 3, "flags": 0}
-                        if ct.has_member("zone"):
-                            zone = {
-                                "id": int(ct.zone.id),
-                                "direction": int(ct.zone.dir),
-                                "flags": int(ct.zone.flags),
-                            }
-                        rows.append(
-                            {
-                                "address": hex(ct.vol.offset),
-                                "namespace": hex(namespace),
-                                "original": conntrack_tuple_data(
-                                    c, ct.tuplehash[0].tuple
-                                ),
-                                "reply": conntrack_tuple_data(c, ct.tuplehash[1].tuple),
-                                "status": status,
-                                "zone": zone,
-                                "seen_reply": bool(status & 1 << 1),
-                                "confirmed": bool(status & 1 << 3),
-                                "dying": bool(status & 1 << 9),
-                                "snat": bool(status & 1 << 4),
-                                "dnat": bool(status & 1 << 5),
-                                "source": "nf_conntrack_hash -> tuplehash -> nf_conn",
-                                "confidence": "hashed_flow_object",
-                                "limitation": "flow state; does not enumerate configured NAT rules",
-                            }
-                        )
-
-                    c.read("conntrack.entry", ct, record)
-
-                if not link or link >> 1 != bucket_index:
-                    raise ValueError(
-                        f"conntrack hash terminator mismatch: bucket={bucket_index}, marker={hex(link)}"
-                    )
-
-            c.read("conntrack.bucket", head, bucket)
-            if limit_reached:
-                break
-
-    c.read("conntrack.hash", found, scan)
-    return rows
+    return collect_hash(c, found, names, conntrack_tuple_data)
 
 
 
@@ -1510,6 +1413,7 @@ class Collector(artifact_core.CollectionSession):
                 "snapshot_limit": "live acquisition may smear time; successful parsing is not exhaustive coverage",
             },
             "conntrack": flow_rows,
+            "conntrack_audit": getattr(self, "conntrack_audit", {}),
             "namespaces": [
                 {k: v for k, v in ns.items() if k != "object"}
                 for ns in self.nets.values()

@@ -149,6 +149,15 @@ def normalize(raw: dict, snapshot: str, context: K8sContext) -> dict:
         "processes": processes,
         "sockets": sockets,
         "network_namespaces": namespaces,
+        "interfaces": [
+            dict(
+                row,
+                id=object_id("interface", row["address"]),
+                network_namespace_id=known_ns.get(row.get("namespace")),
+            )
+            for row in raw.get("interfaces", [])
+        ],
+        "conntrack_audit": raw.get("conntrack_audit", {}),
         "conntrack_flows": [
             dict(
                 row,

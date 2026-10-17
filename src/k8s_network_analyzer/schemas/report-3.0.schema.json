@@ -1,0 +1,731 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "3.0"
+    },
+    "report_type": {
+      "const": "pod_network_relations"
+    },
+    "status": {
+      "enum": [
+        "complete",
+        "partial",
+        "failed",
+        "interrupted",
+        "running"
+      ]
+    },
+    "analysis_started_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "analysis_finished_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "kernel_dump_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "target_pod": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "node": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selection_status": {
+          "enum": [
+            "selected",
+            "unavailable"
+          ]
+        },
+        "selection_basis": {
+          "type": "string"
+        },
+        "manifest_process_count": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "network_namespace_inodes": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "containers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "container_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "processes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "pid": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "grouping": {
+                      "type": "string"
+                    },
+                    "attribution_status": {
+                      "type": "string"
+                    },
+                    "network_namespace_inode": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/connection"
+                      }
+                    },
+                    "evidence_refs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "pid",
+                    "name",
+                    "grouping",
+                    "attribution_status",
+                    "network_namespace_inode",
+                    "connections",
+                    "evidence_refs"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "name",
+              "container_id",
+              "processes"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "name",
+        "uid",
+        "node",
+        "selection_status",
+        "selection_basis",
+        "manifest_process_count",
+        "network_namespace_inodes",
+        "containers"
+      ],
+      "additionalProperties": false
+    },
+    "summary": {
+      "type": "object"
+    },
+    "stages": {
+      "type": "object"
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "user_memory": {
+      "type": "object"
+    },
+    "scope": {
+      "type": "object"
+    },
+    "artifacts": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "report_type",
+    "status",
+    "analysis_started_at",
+    "analysis_finished_at",
+    "kernel_dump_sha256",
+    "target_pod",
+    "summary",
+    "stages",
+    "issues",
+    "user_memory",
+    "scope"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pod network relations report 3.0",
+  "$defs": {
+    "connection": {
+      "type": "object",
+      "properties": {
+        "socket_id": {
+          "type": "string"
+        },
+        "fds": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "holder_tids": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "protocol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "family": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "local_endpoint": {
+          "type": "object",
+          "properties": {
+            "ip": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "port": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 65535
+            }
+          },
+          "required": [
+            "ip",
+            "port"
+          ]
+        },
+        "remote_endpoint": {
+          "type": "object",
+          "properties": {
+            "ip": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "port": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 65535
+            }
+          },
+          "required": [
+            "ip",
+            "port"
+          ]
+        },
+        "network_namespace_inode": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "observations": {
+          "type": "object",
+          "properties": {
+            "socket_present": {
+              "const": true
+            },
+            "conntrack_present": {
+              "type": "boolean"
+            },
+            "conntrack_seen_reply": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "socket_present",
+            "conntrack_present",
+            "conntrack_seen_reply"
+          ]
+        },
+        "flow_matching": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "matched",
+                "candidate",
+                "unresolved",
+                "unmatched",
+                "not_applicable",
+                "not_run",
+                "unavailable"
+              ]
+            },
+            "candidate_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "candidates_truncated": {
+              "type": "boolean"
+            },
+            "reasons": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "candidate_count",
+            "candidates_truncated",
+            "reasons"
+          ]
+        },
+        "flow_matches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flow"
+          }
+        },
+        "peer_matching": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "matched",
+                "candidate",
+                "unresolved",
+                "not_applicable",
+                "not_run",
+                "unavailable"
+              ]
+            },
+            "candidate_socket_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "candidate_count_is_lower_bound": {
+              "type": "boolean"
+            },
+            "candidates_truncated": {
+              "type": "boolean"
+            },
+            "reasons": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "candidate_socket_count",
+            "candidate_count_is_lower_bound",
+            "candidates_truncated",
+            "reasons"
+          ]
+        },
+        "peer_matches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/peer"
+          }
+        },
+        "user_clues": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "socket_id",
+        "fds",
+        "holder_tids",
+        "protocol",
+        "family",
+        "state",
+        "local_endpoint",
+        "remote_endpoint",
+        "network_namespace_inode",
+        "observations",
+        "flow_matching",
+        "flow_matches",
+        "peer_matching",
+        "peer_matches",
+        "user_clues",
+        "evidence_refs"
+      ],
+      "additionalProperties": false
+    },
+    "peer": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "Pod",
+            null
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "container_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "container_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ownership_status": {
+          "type": "string"
+        },
+        "process": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "enum": [
+            "matched",
+            "candidate"
+          ]
+        },
+        "basis": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "socket_endpoint": {
+          "type": "object",
+          "properties": {
+            "ip": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "port": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 65535
+            }
+          },
+          "required": [
+            "ip",
+            "port"
+          ]
+        },
+        "network_namespace_inode": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "holders_omitted": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "uid",
+        "container_id",
+        "container_name",
+        "ownership_status",
+        "process",
+        "evidence_refs",
+        "status",
+        "basis",
+        "reasons",
+        "socket_endpoint",
+        "network_namespace_inode",
+        "holders_omitted"
+      ],
+      "additionalProperties": false
+    },
+    "flow": {
+      "type": "object",
+      "properties": {
+        "evidence_ref": {
+          "type": "string"
+        },
+        "direction": {
+          "enum": [
+            "original",
+            "reply"
+          ]
+        },
+        "peer_endpoint": {
+          "type": "object",
+          "properties": {
+            "ip": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "port": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 65535
+            }
+          },
+          "required": [
+            "ip",
+            "port"
+          ]
+        },
+        "seen_reply": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "lifecycle": {
+          "enum": [
+            "active",
+            "residual",
+            "unverified"
+          ]
+        },
+        "integrity": {
+          "enum": [
+            "valid",
+            "invalid",
+            "unavailable"
+          ]
+        },
+        "expiry": {
+          "enum": [
+            "active",
+            "expired",
+            "unavailable"
+          ]
+        },
+        "collection_impact": {
+          "enum": [
+            "none",
+            "unrelated",
+            "affected",
+            "unknown"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "nat": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "dnat": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "snat": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "frontend_endpoint": {
+                  "type": "object",
+                  "properties": {
+                    "ip": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "port": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 65535
+                    }
+                  },
+                  "required": [
+                    "ip",
+                    "port"
+                  ]
+                },
+                "backend_endpoint": {
+                  "type": "object",
+                  "properties": {
+                    "ip": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "port": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 65535
+                    }
+                  },
+                  "required": [
+                    "ip",
+                    "port"
+                  ]
+                }
+              },
+              "required": [
+                "dnat",
+                "snat",
+                "frontend_endpoint",
+                "backend_endpoint"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "evidence_ref",
+        "direction",
+        "peer_endpoint",
+        "seen_reply",
+        "lifecycle",
+        "integrity",
+        "expiry",
+        "collection_impact",
+        "reasons",
+        "nat"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -47,62 +47,75 @@ k8s-net-analyze \
 
 | 파일 | 내용 |
 | --- | --- |
-| `report.json` | 대상 Pod의 프로세스·소켓·NetNS, 중복 제거한 사용자 단서, 상태·진단 요약 (스키마 2.0) |
+| `report.json` | 선별 모듈용 Pod→Container→Process→Connection 관계와 인라인 상대 후보 (스키마 3.0) |
 | `analysis-details.json` | 전체 정규화 증거, 입력 해시, 도구·심볼 정보, 연계 결과, 상세 진단·산출물 해시 (기존 보고서 구조) |
 | `kernel-evidence.json` | 원래 task/socket/netns/conntrack 객체와 진단 |
 | `user-evidence.json` | Core·manifest 해시, ELF 범위·note, 통신 단서, 누락·제한 진단 |
 | `symbols/linux/kernel.json` | 해당 덤프에서 생성한 ISF |
 | `pakunoda.json`, `pakunoda.log`, `backend.log` | 생성·복원 단계별 기록 |
 
-### 대상 Pod 보고서
+### 선별 모듈 전달 형식 (3.0)
 
-`report.json`은 manifest의 Pod UID에 귀속이 확인된 task의 FD 소켓만 보여 줍니다. 같은 netns를 공유하거나 PID가 같다는 이유로 다른 Pod·호스트 프로세스를 포함하지 않습니다. 대상 UID를 결정할 수 없으면 `target.selection_status=unavailable`로 표시하며 노드 전체로 범위를 넓히지 않습니다.
+`report.json`은 선별 모듈이 직접 읽는 계약입니다. [JSON Schema](src/k8s_network_analyzer/schemas/report-3.0.schema.json)를 제공합니다. 기존 2.0의 최상위 `processes`·`sockets` 배열 대신 `target_pod.containers[].processes[].connections[]`를 순회합니다. CLI의 세 인자는 그대로입니다.
 
-- `target`, `summary`: 대상 Pod UID, manifest의 프로세스 수, 소켓을 가진 컨테이너·프로세스·소켓·네임스페이스 수입니다.
-- `processes`: 소켓을 참조하는 프로세스의 PID·comm·Container ID입니다. 스레드는 커널 group leader 참조를 확인한 경우에만 묶습니다.
-- `sockets`: 중복 없는 소켓 객체, 프로토콜·상태·양쪽 endpoint, 소켓 netns와 대상 Pod의 `references`입니다. 참조마다 process ID·TID·FD·프로세스 netns를 보존합니다.
-- `sockets[].peer`: 반대 방향 소켓 대조 상태, 상대 Pod UID와 소켓 근거 ID, 후보 소켓의 주소·상태·netns 및 보유 프로세스의 PID/TID·Container ID·Pod UID입니다. 관련 상대의 정보만 이 필드에 표시하며 최상위 `processes`·`sockets`는 계속 대상 Pod 범위입니다.
-- `sockets[].nat`: conntrack 연계 상태, 선택된 상대 endpoint 및 관련 흐름의 original/reply tuple, 변환 전후 목적지, NAT 상태·응답 관측 여부·netns·zone입니다. `summary.nat_statuses`로 대상 소켓의 상태별 수를 확인합니다.
-- `network_namespaces`: 위 프로세스와 소켓이 참조하는 netns만 포함합니다.
-- `user_memory.cores`: 모든 분석 Core의 상태와 식별 정보 연계 결과입니다. 소켓이 없는 프로세스도 수집 요약에 남습니다.
-- `user_memory.socket_clues`: 동일 프로세스 검증 후 소켓의 literal IP 또는 IP:Port와 일치한 단서입니다.
-- `user_memory.process_candidates`: 소켓과의 일치가 확인되지 않은 설정·서비스명·URL 후보입니다. 도메인을 IP로 해석하거나 통신 상대로 확정하지 않습니다.
-- `stages`, `issues`, `artifacts`: 전체 실행 상태, 오류 종류별 개수, 원본 증거·상세 보고서 위치와 해시입니다. 출력 범위가 좁아져도 분석 실패를 완료로 바꾸지 않습니다.
+```text
+target_pod: name, uid, node, network_namespace_inodes
+  containers[]: name, container_id
+    processes[]: pid, name, grouping, network_namespace_inode
+      connections[]:
+        socket_id, fds, holder_tids, protocol, state
+        local_endpoint, remote_endpoint, network_namespace_inode
+        observations: socket_present, conntrack_present, conntrack_seen_reply
+        flow_matching: status, candidate_count, candidates_truncated, reasons
+        flow_matches[]: peer_endpoint, seen_reply, lifecycle, integrity,
+                        expiry, collection_impact, nat, evidence_ref
+        peer_matching: status, candidate_socket_count, reasons, ...
+        peer_matches[]: kind, name, uid, container_id, process,
+                        ownership_status, status, basis, reasons, evidence_refs
+        user_clues[], evidence_refs[]
+```
 
-사용자 단서는 Core별 종류·설정 키·값·endpoint가 같은 항목을 묶어 `occurrences`를 표시합니다. 연결되지 않은 설정·URL은 서비스명, 설정, URL 순으로 Core당 최대 20개를 보여 줍니다. 단독 IP·도메인 토큰은 소켓에 연계된 경우만 요약에 표시합니다. 생략 건수는 `user_memory.presentation`, 전체 후보와 원문 위치는 `user-evidence.json`에 보존합니다. 512자를 넘는 표시값은 줄이고 `truncated_fields`를 기록합니다. 이 표시 제한은 원본 증거를 삭제하거나 분석 범위를 축소하지 않습니다.
+- 상대 정보를 `peer_matches[]`에 직접 포함하며 **`peer_id`는 생성하지 않습니다**. 같은 상대의 정보는 연결마다 반복될 수 있습니다. 여러 상대 후보를 하나로 강제 선택하지 않습니다.
+- 프로세스의 `name`은 복원된 커널 태스크 이름입니다. 상대 `process.tasks[]`에는 FD를 공유하는 TID와 태스크 이름을 남기고, 검증된 group leader를 기준으로 묶습니다. 소켓을 여러 FD로 참조할 수 있어 `fds`는 배열입니다.
+- `flow_matching.status`는 소켓과 conntrack 흐름의 연계, `peer_matching.status`는 상대 귀속 판정입니다. 소유 관계의 `ownership_status=resolved`와 통신 상대의 `status=candidate`가 함께 나타날 수 있습니다.
+- `flow_matches[].nat`는 NAT가 있을 때 `dnat`, `snat`, `frontend_endpoint`, `backend_endpoint`를 제공합니다. `peer_endpoint`는 해당 소켓 관점의 반대편 주소입니다. `remote_endpoint`의 원래 VIP를 백엔드 주소로 덮어쓰지 않습니다. NAT가 없는 conntrack 흐름도 전달하며 `nat=null`로 표시합니다.
+- `observations`는 복원된 증거의 존재 여부입니다. `conntrack_seen_reply`는 표시된 흐름 후보의 값이 모두 같을 때만 그 값을 제공하고, 없거나 상충하면 `null`입니다. 개별 값은 `flow_matches[].seen_reply`에 있습니다. reply tuple 자체만으로 응답을 주장하지 않습니다.
+- `peer_matching.status=unresolved`라도 원래 IP·Port와 관측된 흐름은 남깁니다. Service 이름·UID 및 확인되지 않은 Pod·Container 이름을 문자열로 추정하지 않습니다.
 
-`process-1`, `socket-1`, `netns-1`, `core-1` 등은 해당 보고서 안의 참조 ID입니다. `evidence_id`로 상세 증거를 찾습니다. 단서의 `evidence_id`는 묶인 항목의 첫 원문 위치이며 나머지 원문은 전체 Core findings에 있습니다. 서로 다른 보고서의 짧은 ID를 동일 객체로 해석하면 안 됩니다.
+manifest의 Pod UID에 귀속이 확인된 현재 태스크의 FD 소켓만 대상으로 삼습니다. 같은 netns나 PID만으로 대상 범위를 넓히지 않습니다. UID를 결정할 수 없으면 `target_pod.selection_status=unavailable`이고 containers는 비어 있습니다. `summary.sockets`는 고유 대상 소켓 수, `connection_records`는 프로세스별 참조 기록 수이며 패킷·통신 횟수가 아닙니다. `matched_other_pods`와 `candidate_other_pods`는 각 판정에서 관측한 상대 UID의 중복 제거 수이고, 같은 Pod가 두 집합에 들어갈 수 있습니다.
 
-### 양쪽 소켓과 Pod 귀속 대조
+`socket_id`, 단서·Core의 짧은 ID는 보고서 내부에서만 유효합니다. 상세 증거의 `evidence_ref(s)`는 덤프 해시·주소 계층·객체 주소를 포함합니다. User Memory의 문자열은 `user_clues`로 연결하되 실제 사용·동시 통신의 증명으로 취급하지 않습니다. 연결되지 않은 설정·URL은 `user_memory.process_candidates`에 유지합니다. `analysis_started_at`·`analysis_finished_at`은 처리 시각이며 통신 시각이 아닙니다.
 
-커널 복원 후 `(protocol, local IP, local port, remote IP, remote port)` 색인을 한 번 만들고 반대 방향 조합을 찾습니다. 메모리를 다시 읽지 않습니다. IPv4·IPv6의 동등한 표기와 IPv4-mapped IPv6를 정규화하며, 루프백 주소는 소켓의 동일 netns 안에서만 대조합니다. LISTEN·미지정 주소·멀티캐스트·누락 포트 등은 대조 대상에서 제외합니다.
+### UDP와 상대 소켓 후보
 
-- `matched`: 양쪽 조합이 각각 유일하고, 모든 FD 보유 프로세스의 현재 신원 및 Container·Pod 귀속이 확인되며, 소켓 netns가 복원된 경우입니다. TCP는 양쪽 ESTABLISHED, UDP는 양쪽 상대 주소 및 연결 상태가 필요합니다. 이는 관측된 주소 조합의 일치이며 실제 패킷 교환이나 경로를 입증하지 않습니다.
-- `candidate`: 중복 소켓, 불명확한 FD/cgroup 귀속, 여러 Pod가 공유하는 소켓, 미확인 netns·link-local 범위, 미완료 TCP 상태 등이 있습니다. 사유는 `reasons`에 기록하고 최상위 `peer.pod_uid`는 확정하지 않습니다.
-- `unmatched`: 반대 방향 소켓이 관측되지 않았습니다. 통신 부재나 클러스터 외부 상대라는 의미는 아닙니다.
-- `not_applicable`: 지원 프로토콜이나 완전한 연결 endpoint 조건을 충족하지 않습니다. 대조를 실행하지 않은 상세 자료에는 `not_run`을 표시합니다.
+복원한 소켓을 재사용해 직접 역방향 tuple과 conntrack original/reply tuple을 색인합니다. TCP ESTABLISHED 또는 connected UDP의 정확한 주소·포트 쌍과 FD/cgroup 소유 관계가 유일하면 `matched`가 될 수 있습니다. 중복·소유자 불명·네임스페이스 범위 불명은 후보로 남습니다.
 
-후보 소켓은 대상 소켓당 최대 20개를 표시하고 전체 수·생략 여부를 함께 기록합니다. 후보별 프로세스 표시는 최대 20개이며 나머지는 `holders_omitted`와 상세 근거로 추적합니다. 표시 제한이나 중복 FD 때문에 모호한 관계를 유일한 매칭으로 승격하지 않습니다. `summary.socket_peer_statuses`는 대상 소켓의 상태별 수, `matched_other_pods`는 대상 Pod를 제외한 매칭 상대 Pod UID의 중복 제거 수입니다. 전체 대조 결과와 소유자 근거는 `analysis-details.json.evidence.socket_peers`에 있습니다.
+UDP의 `0.0.0.0:port`·`[::]:port` 및 특정 IP 바인딩 서버는 별도로 탐색합니다. 같은 소켓 netns의 인터페이스 주소, 포트, 주소 family, IPv6-only, 장치 바인딩 조건을 대조하고 FD/cgroup 소유자와 연결합니다. IPv4로 수신 가능한 IPv6 소켓은 `ipv6_only=0`을 확인합니다. `SO_REUSEPORT`, 누락된 옵션, link-local 범위는 사유로 보존합니다. 호스트 공유·미확인 netns의 인터페이스는 기존 수집 범위상 제외되며 근거가 부족하면 후보를 만들지 않습니다.
 
-### Service 경유 NAT 흐름 복원
+바인딩 기반 UDP 귀속은 항상 `candidate`입니다. FD 기반 소켓 범위에서 찾은 수신 후보이며, 과거 데이터그램을 해당 프로세스가 수신했다는 증거가 아닙니다. 직접 연결과 NAT 양쪽에 적용하고, 원래 주소·프로토콜·포트를 보존합니다. 소켓 후보는 연결당 최대 20개, FD 소유 Task는 후보당 최대 20개를 표시하며 생략 수·하한 여부를 기록합니다. 표시 한도로 모호한 관계를 유일한 관계로 승격하지 않습니다.
 
-기존 실행 명령으로 Netfilter conntrack 분석도 자동 수행합니다. `nf_conntrack_hash → tuplehash → nf_conn`을 순회하며 호스트 netns의 흐름을 포함합니다. 커널 또는 `nf_conntrack` 모듈 심볼을 사용하고, 주소별 중복을 제거해 한 객체의 original/reply 방향을 함께 보존합니다. 객체 한도는 100,000개, 해시 버킷 한도는 1,048,576개이며 초과·손상·누락을 진단합니다.
+### 흐름별 품질과 전체 분석 상태
 
-예를 들어 original이 `10.42.0.5:38308 → 10.43.59.53:8080`, reply가 `10.42.0.3:8080 → 10.42.0.5:38308`이면 DNAT 목적지 `10.42.0.3:8080`을 복원합니다. SNAT나 포트 변환도 양방향 tuple로 대조합니다. 소켓의 원래 endpoint를 덮어쓰지 않습니다.
+Netfilter의 `nf_conntrack_hash → tuplehash → nf_conn`을 호스트 netns까지 순회합니다. original/reply 방향의 실제 해시 도달 여부, `pprev` 역참조, 버킷 종료 마커, NAT/zone 플래그를 점검합니다. `jiffies` 또는 `jiffies_64`와 `timeout`의 32비트 wraparound 차이로 만료 상태를 확인합니다. 확인할 수 없으면 `expiry=unavailable`로 유지합니다. 만료·삭제 중인 객체는 잔존 후보이며 현재 정상 관계로 승격하지 않습니다.
 
-`nat.status=matched`는 관측된 흐름과 소켓의 유일한 연계이며, `peer.status=matched`에는 상대 소켓과 양쪽 FD/cgroup 귀속까지 필요합니다. UDP 서버가 wildcard/unconnected 소켓만 갖는 경우 흐름의 변환 목적지를 복원해도 해당 프로세스나 Pod로 확정하지 않습니다. `seen_reply`는 커널의 양방향 패킷 관측 비트이며, reply tuple 자체와 구분합니다. 프로세스의 특정 요청 성공이나 애플리케이션 응답 내용은 입증하지 않습니다.
+각 흐름의 `collection_impact`는 다음과 같습니다.
 
-중복 흐름·zone·소켓, 불명확한 netns 경로, 불완전한 conntrack 순회, NAT 플래그와 tuple 불일치는 `candidate`로 남깁니다. 흐름 후보는 소켓당 최대 20개이며 생략 여부·전체 수를 기록합니다. 생략된 흐름이나 경쟁하는 후보 집합 때문에 상대 소켓 수를 확정할 수 없으면 `peer.candidate_count_is_lower_bound=true`로 표시합니다. 심볼·타입이 없으면 `unavailable`, 관련 흐름이 없으면 `unmatched`로 구분합니다. 부분 복원에서도 읽힌 tuple과 상대 소켓 후보를 보존하며, 전체 실행은 `partial`로 보고합니다.
+| 값 | 의미 |
+|---|---|
+| `none` | 관련 수집 오류 없음 |
+| `unrelated` | 양방향이 읽힌 단일 DYING 객체의 손상처럼 범위가 제한되고, 대상 흐름과 겹치지 않음 |
+| `affected` | 대상 해시 경로가 손상됐거나 오류 객체와 tuple이 겹침 |
+| `unknown` | 페이지 누락·순회 제한·순환 등으로 영향 범위를 한정할 수 없음 |
 
-전체 원본 흐름은 `analysis-details.json.evidence.conntrack_flows`, 연계 결과는 `evidence.nat`에 있습니다. NAT로 갱신된 `evidence.socket_peers.by_socket`에는 기존 직접 대조 결과를 `direct_match`로 보존합니다. Kubernetes Service의 이름·UID는 NAT 정보만으로 확정하지 않습니다. 상대 노드의 객체, 만료된 과거 흐름, IPVS/eBPF 전용 테이블 및 여러 단계의 NAT 체인은 복원하지 않습니다.
+`unrelated`인 오류만으로 정상 흐름의 판정을 낮추지 않습니다. `affected`·`unknown`, 누락된 방향, 불명확한 만료 상태, 중복 tuple·zone·소켓은 계속 후보로 유지합니다. 전체 `status=partial`은 별도로 보존되므로 정상 흐름과 함께 표시될 수 있습니다. 이 검증은 비원자적 메모리 수집의 시점 불일치를 없애거나 완전한 통신 이력을 보장하지 않습니다.
 
-### 전체 상세 증거
+해시 버킷 한도는 1,048,576개, 객체 한도는 100,000개이며 초과를 진단합니다. 상세 `evidence.conntrack_audit`에 오류 범위, 각 `conntrack_flows[]`에 무결성·만료 정보를 보존합니다. IPVS/eBPF 전용 테이블, 다단계 NAT, 상대 노드 메모리는 복원하지 않습니다. [Linux conntrack 만료 판정](https://github.com/torvalds/linux/blob/v7.0/include/net/netfilter/nf_conntrack.h#L266-L295)을 따릅니다.
 
-기존 `report.json.evidence`를 읽던 후속 모듈은 `analysis-details.json.evidence`로 경로를 변경해야 합니다. 여기에 `processes`, `sockets`, `network_namespaces`, `fd_references`, `observations`, `pods`와 전체 연계 결과를 보존합니다. `pid`는 TGID, `tid`는 kernel PID이며 전체 프로세스 행은 task/스레드 단위입니다. 식별자는 덤프 해시·주소 계층·객체 주소를 포함합니다. 내부 Python `analyze()` 반환값도 이 상세 구조를 유지합니다.
+### 상세 증거와 종료 상태
 
-프로세스의 현재 netns와 소켓의 netns를 별도 보존합니다. 귀속 상태는 `resolved`, `container_only`, `pod_only`, `unresolved`, `conflict`입니다. UID/ID만 확인된 경우 이름을 만들어 내지 않습니다. 공유 소켓은 여러 Pod에 참조될 수 있습니다.
+`analysis-details.json.evidence`에는 전체 `processes`, `sockets`, `network_namespaces`, `interfaces`, `fd_references`, `conntrack_flows`, `socket_peers`, `nat`, `user_kernel`을 보존합니다. `nat`는 내부 호환 이름이며 일반 conntrack 흐름의 연계도 포함합니다. Python `analyze()` 반환값은 이 상세 구조를 유지합니다. `pid`는 TGID, `tid`는 kernel PID입니다.
 
-종료 코드는 `0`: 요청 범위 내 처리 완료, `2`: 부분 복원, `1`: 실패, `130`: 중단입니다. 분석 시작 이후 실패도 `report.json`에 남습니다. `complete`는 모든 소켓의 완전한 복원이나 모든 프로세스의 K8s 귀속을 뜻하지 않습니다. 상태와 개별 진단을 함께 확인해야 합니다.
+종료 코드는 `0`: 처리 완료, `2`: 부분 복원, `1`: 실패, `130`: 중단입니다. 선별 모듈은 `partial`이라는 이유만으로 전체 결과를 폐기하지 말고 연결별 판정·후보·한도를 확인해야 합니다. `complete`도 모든 소켓·모든 K8s 리소스의 완전한 복원을 뜻하지 않습니다.
 
 ## User Memory 분석과 증거 연계
 

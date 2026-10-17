@@ -65,6 +65,8 @@
     "Network identity uses task-own cgroup membership only; runtime argv reads and shim ancestry inference removed, kernel group_leader links retained",
     "FD holders retain task address and layer, including shared FD-table cache hits",
     "Socket parser cache keyed by sock address, in addition to original file/FD-table caches",
-    "Conntrack collection includes host namespaces, zone/status evidence, bounded chunked hash traversal and nulls-list consistency diagnostics; container interface scope remains separate"
+    "Conntrack collection includes host namespaces, zone/status evidence, bounded chunked hash traversal and nulls-list consistency diagnostics; container interface scope remains separate",
+    "UDP socket bound-device, reuseport and IPv6-only options retained for namespace/interface binding candidates",
+    "Conntrack hash collection delegated to project collector with bidirectional backlinks, expiry and bounded error scope"
   ]
 }
