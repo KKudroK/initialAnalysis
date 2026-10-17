@@ -296,5 +296,5 @@ def analyze(
             "size": details_path.stat().st_size,
         }
         write_json(output / "report.json", focused)
-        write_json(output / "triage.json", build_triage_report(focused))
+        write_json(output / "triage.json", build_triage_report(focused, report))
     return report, exit_code

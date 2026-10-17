@@ -48,19 +48,19 @@ k8s-net-analyze \
 | 파일 | 내용 |
 | --- | --- |
 | `report.json` | 종합 Pod 분석 보고서: 프로세스·소켓·흐름·상대 후보·사용자 단서 (기존 스키마 4.0 유지) |
-| `triage.json` | 선별 모듈 전달용: 프로세스별 상대 Pod/IP·Port·프로토콜과 귀속 판정 (별도 스키마 1.0) |
+| `triage.json` | 선별 모듈 전달용: 프로세스별 상대 Pod/IP·Port·프로토콜과 귀속 판정 (별도 스키마 2.0) |
 | `analysis-details.json` | 전체 정규화 증거, 입력 해시, 도구·심볼 정보, 연계 결과, 상세 진단·산출물 해시 (기존 보고서 구조) |
 | `kernel-evidence.json` | 원래 task/socket/netns/conntrack 객체와 진단 |
 | `user-evidence.json` | Core·manifest 해시, ELF 범위·note, 통신 단서, 누락·제한 진단 |
 | `symbols/linux/kernel.json` | 해당 덤프에서 생성한 ISF |
 | `pakunoda.json`, `pakunoda.log`, `backend.log` | 생성·복원 단계별 기록 |
 
-### 선별 모듈 전달 파일 (triage 1.0)
+### 선별 모듈 전달 파일 (triage 2.0)
 
-기존 실행 명령으로 분석하면 `report.json`·`analysis-details.json`과 함께 `triage.json`이 자동 생성됩니다. [JSON Schema](src/k8s_network_analyzer/schemas/triage-1.0.schema.json)를 제공합니다. 이미 복원·연계한 종합 보고서를 가공하므로 메모리 분석을 다시 수행하지 않습니다. 기존 보고서 구조와 Python `analyze()` 반환값은 변경하지 않습니다.
+기존 실행 명령으로 분석하면 `report.json`·`analysis-details.json`과 함께 `triage.json`이 자동 생성됩니다. [JSON Schema](src/k8s_network_analyzer/schemas/triage-2.0.schema.json)를 제공합니다. 이미 복원·연계한 종합 보고서와 저장된 UDP 바인딩 대응을 가공하므로 메모리 분석을 다시 수행하지 않습니다. 기존 보고서 구조와 Python `analyze()` 반환값은 변경하지 않습니다.
 
 ```text
-schema_version: "1.0"
+schema_version: "2.0"
 report_type: "pod_communications"
 status: 전체 분석 상태
 target_pod: name, uid
@@ -68,17 +68,22 @@ processes[]:
   container_id, pid, process_name
   communications[]:
     protocol: TCP | UDP
-    peer: pod_uid, ip, port
+    peers[]: pod_uid, ip, port
     status: matched | candidate | unresolved
     via?: ip, port
+    peers_truncated?: true
     user_memory_hints[]?: kind, value
 ```
 
-- 상대 주소가 있는 TCP/UDP 소켓만 통신 목록으로 구성합니다. LISTEN, 상대 미지정 바인딩, UNIX 등은 종합 보고서에 유지합니다. 멀티캐스트·브로드캐스트 상대 주소도 보존하되 Pod 귀속은 확인된 경우에만 표시합니다. 같은 프로세스의 동일 상대·프로토콜·경유 주소·판정은 로컬 임시 포트나 FD가 달라도 한 건으로 묶습니다. 건수는 패킷·접속 횟수가 아닙니다.
-- `peer.ip/port`는 상대 endpoint입니다. 유일한 정상 NAT 흐름이 확인되면 변환된 상대 주소를 쓰고, 원래 상대 주소와 다를 때만 `via`에 원래 주소를 남깁니다. 서버 측 소켓에서도 해당 소켓 관점의 상대를 사용합니다. `via`가 반드시 K8s Service임을 뜻하지는 않습니다.
-- 통신별 `status`는 **상대 Pod 귀속** 판정입니다. `matched`는 복원 근거상 매칭, `candidate`는 후보, `unresolved`는 상대 Pod 미식별입니다. IP만 식별돼도 목록에 남습니다. UDP 바인딩 후보는 계속 `candidate`이며 수신 프로세스 확정으로 해석하지 않습니다.
-- 여러 Pod 후보·표시 한도·불완전한 소유 관계가 있으면 `pod_uid=null`로 남깁니다. NAT 흐름이 여러 개이거나 만료·검증 미완료이면 원래 상대 주소와 `candidate`를 전달합니다. 후보 중 하나를 임의 선택하지 않으며 전체 후보와 사유는 `report.json`에서 확인합니다. IP 자체는 Pod의 고유 식별자가 아닙니다.
+- 상대 주소가 있는 TCP/UDP 소켓만 통신 목록으로 구성합니다. LISTEN, 상대 미지정 바인딩, UNIX 등은 종합 보고서에 유지합니다. 멀티캐스트·브로드캐스트 상대 주소도 보존하되 Pod 귀속은 확인된 경우에만 표시합니다. 같은 프로세스의 동일 상대 후보 집합·프로토콜·경유 주소·판정은 로컬 임시 포트나 FD가 달라도 한 건으로 묶습니다. 건수는 패킷·접속 횟수가 아닙니다.
+- `peers`는 항상 배열입니다. 각 원소는 `pod_uid`와 해당 후보의 `ip/port`를 함께 보존합니다. 확인된 상대 하나, 복수 Pod 후보, IP만 알려진 상대를 같은 구조로 전달합니다. Pod 미식별 주소는 `pod_uid=null`로 남기며, 후보가 여러 개라는 이유로 이미 복원된 UID를 버리지 않습니다.
+- 통신별 `status`는 **상대 Pod 귀속과 후보 경로의 판정**입니다. `matched`는 복원 근거상 매칭, `candidate`는 미확정 후보, `unresolved`는 상대 Pod 미식별입니다. 후보 배열이 하나여도 근거가 불확실하면 `candidate`입니다. UDP 바인딩 후보, 복수 NAT 흐름, 만료·검증 미완료 흐름은 확정으로 승격하지 않습니다. 여러 원소는 모두 실제로 통신했다는 뜻이 아니라 검토할 대안입니다.
+- NAT 후보마다 다른 백엔드 주소를 보존합니다. 상대 소켓의 주소 및 기존 UDP 바인딩의 endpoint 대응을 재사용하며 UID와 주소를 임의 조합하지 않습니다. 서버 측 소켓에서도 해당 소켓 관점의 상대를 사용합니다. 원래 상대 주소와 후보 주소가 다르면 `via`에 원래 소켓의 상대 주소를 남깁니다. `candidate`의 `via`는 미확정 경로의 문맥이며 K8s Service 식별이나 실제 경유의 확정을 뜻하지 않습니다.
+- 종합 보고서만으로 내보내는 경우처럼 UDP 와일드카드 소켓과 여러 백엔드의 주소 대응을 확인할 수 없으면, Pod 후보는 `ip=null`로 유지하고 관측 주소들은 `pod_uid=null`로 별도 보존합니다. 기본 파이프라인은 `analysis-details.json`에 저장된 바인딩 대응까지 사용합니다.
+- 후보·FD 소유자 표시 한도나 후보 수의 하한 조건이 있으면 `peers_truncated=true`를 덧붙입니다. 보이는 UID는 유지하지만 배열을 전체 후보 목록으로 간주하면 안 됩니다. 상세 후보와 사유는 `report.json`에서 확인합니다. 같은 IP라도 Pod UID가 다르면 별도 원소로 보존하며 IP 자체를 Pod 고유 식별자로 쓰지 않습니다.
 - `user_memory_hints`는 검증된 동일 프로세스에서 소켓 주소와 연결된 URL·도메인·서비스명만 중복 제거해 최대 3개 제공합니다. 연결되지 않은 문자열은 종합 보고서에 보존하고 통신 목록을 늘리지 않습니다. 단서는 실제 사용, 애플리케이션 프로토콜, K8s 리소스 이름을 확정하지 않습니다.
+
+1.0의 단일 `peer` 객체는 2.0에서 `peers[]`로 변경됐습니다. 선별 모듈은 배열을 순회해야 하며 `peer_id`는 생성하지 않습니다. 기존 종합 보고서는 스키마 4.0을 유지합니다.
 
 최상위 `status`는 종합 보고서와 같습니다. `partial`이어도 개별 관계는 `matched`일 수 있습니다. 빈 `processes`는 전달 가능한 관계가 없다는 뜻이며, 통신이 전혀 없었다는 증명이 아닙니다. 대상 UID를 결정할 수 없거나 입력 덤프 변경이 감지되면 관계를 출력하지 않습니다. 전체 형식은 메모리 스냅샷의 관측 요약이며 완전한 과거 이력이나 접속 시작 방향을 뜻하지 않습니다. FD·namespace·증거 참조·진단은 기존 종합 보고서에서 조회합니다.
 
