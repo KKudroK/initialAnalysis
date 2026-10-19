@@ -91,28 +91,30 @@ def reference_context(finding):
 
 
 def triage(report):
-    result = {"target_pod": report["target_pod"], "processes": []}
+    result = {
+        "target_pod": {k: report["target_pod"].get(k) for k in ("uid", "name")},
+        "processes": [],
+    }
     for process in report.get("processes", []):
-        references = []
+        endpoints = []
         for finding in process.get("references", []):
-            if reference_context(finding) != "application_reference":
+            if (
+                finding.get("kind") != "endpoint"
+                or reference_context(finding) != "application_reference"
+            ):
                 continue
             row = {
-                k: finding[k]
-                for k in (
-                    "kind",
-                    "value",
-                    "key",
-                    "source",
-                    "endpoint",
-                    "resource_type",
-                    "namespace",
-                )
-                if k in finding
+                "value": finding.get("value"),
+                "key": finding.get("key"),
+                "source": finding.get("source"),
+                "endpoint": {
+                    k: finding.get("endpoint", {}).get(k)
+                    for k in ("scheme", "host", "port")
+                },
             }
-            if row not in references:
-                references.append(row)
-        if references:
+            if row not in endpoints:
+                endpoints.append(row)
+        if endpoints:
             result["processes"].append(
                 {
                     "container_id": process.get("container_id"),
@@ -122,7 +124,7 @@ def triage(report):
                         {"name": r["name"], "version": r.get("version")}
                         for r in process.get("runtimes", [])
                     ],
-                    "references": references,
+                    "endpoints": endpoints,
                 }
             )
     return result

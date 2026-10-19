@@ -31,7 +31,13 @@ manifest가 가리키는 모든 프로세스 Core를 같은 디렉터리에 보�
 | 증거 추적 | Core 파일·파일 offset·가상주소·길이 유지 |
 | 선별 전달 | 상세 `report.json`과 요약 `triage.json`을 함께 생성 |
 
-`triage.json`의 `target_pod`는 분석 대상이고, `processes[]`는 Container ID·PID·런타임별 `references[]`를 담는다. `references[].kind`는 endpoint, service, database, path, resource이며 설정 키와 environment/config 등의 출처가 함께 제공된다. 후보가 없는 프로세스는 상세 report에서 확인한다.
+`triage.json`에는 다음 정보만 제공한다.
+
+- `target_pod`: 대상 Pod의 `uid`, `name`.
+- `processes[]`: `container_id`, `pid`, `process_name`, `runtimes[]`의 `name`·`version`, `endpoints[]`.
+- `endpoints[]`: 접속 주소 `value`, 원래 설정 `key`, 추출 `source`, 구조화된 `endpoint`의 `scheme`·`host`·`port`.
+
+접속 대상만 전달하므로 `kind`는 출력하지 않는다. endpoint가 없는 프로세스와 서비스명·DB명·경로·자원 식별자 등의 나머지 단서는 상세 `report.json`에서 확인한다. 원래 설정 키는 판단 근거로 보존하며 API용·DB용으로 역할을 단정하지 않는다.
 
 ## 분석 범위
 
@@ -39,7 +45,7 @@ manifest가 가리키는 모든 프로세스 Core를 같은 디렉터리에 보�
 
 Core별 기본 한도는 256 MiB, 참조 5,000개, 문자열 64 KiB이며 User 분석 전체의 기한은 120초다. 손상·누락·한도 도달 등은 `report.json`에 기록한다. Kernel 심볼 생성 실패 시 커널 연계 실패를 기록하고 검증 가능한 User Core 분석을 계속한다. 초기 환경변수의 이후 변경분, UTF-16·압축·암호화된 설정은 지원하지 않는다.
 
-자기 HOSTNAME, 일반 PATH·런타임 설치 경로와 알려진 Kubernetes 검색 변수 형태(`KUBERNETES_SERVICE_HOST` 등)는 상세 보고서에 문맥을 표시하고 선별용 참조에서 제외한다. 명시적인 DB·서비스·공유 경로 및 설정 파일 참조는 유지하며 사용자 정의 `KUBERNETES_BACKUP_BUCKET` 같은 키는 제거하지 않는다.
+자기 HOSTNAME, 일반 PATH·런타임 설치 경로와 알려진 Kubernetes 검색 변수 형태(`KUBERNETES_SERVICE_HOST` 등)는 상세 보고서에 문맥을 표시하고 선별용 endpoint에서 제외한다. 사용자 정의 `KUBERNETES_EXTERNAL_API_URL` 같은 접속 대상 설정은 보존한다. DB 접속 URL은 endpoint로 전달하며, 별도로 추출한 DB명은 상세 보고서에 보관한다.
 
 커널 신원이 맞으면 `mm.env_start/end`를 사용하고, 그렇지 않으면 Core의 AUXV·argc/argv/envp 구조를 검증해 초기 환경변수 복원을 시도한다. 지원 설정은 완결된 ASCII 호환 JSON과 KEY=VALUE/KEY:VALUE 블록이다. Python·Node.js·Java는 매핑 메타데이터, Go는 검증된 build-info를 사용한다.
 
@@ -48,6 +54,6 @@ Core별 기본 한도는 256 MiB, 참조 5,000개, 문자열 64 KiB이며 User �
 1. Kernel 덤프에서 ISF를 생성하고 검증한다.
 2. 대상 프로세스의 cgroup 귀속과 환경변수 주소를 복원한다.
 3. User Core의 실제 수집 구간에서 환경변수·설정·런타임 단서를 분석한다.
-4. 상세 보고서와 선별용 참조 목록을 각각 저장한다.
+4. 상세 보고서와 선별용 endpoint 목록을 각각 저장한다.
 
 네트워크 분석기와 수집기 저장소를 런타임 의존성으로 요구하지 않는다. [상세 처리 흐름과 출력 계약](docs/architecture.md)을 참고한다.

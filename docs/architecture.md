@@ -18,7 +18,8 @@
 ## 출력 계약
 
 - `report.json`: 대상 Pod, 프로세스·컨테이너, 런타임, 참조 후보, 바이트 근거, 제한·오류, 커널 문맥, 입력 해시, 단계별 시간.
-- `triage.json`: `target_pod`와 `processes[]`. 각 프로세스는 Container ID·PID·이름·런타임과 `references[]`를 가진다. 참조에는 종류, 값, 설정 키, 추출 출처와 가능한 endpoint 정보를 담는다.
+- `triage.json`: `target_pod`의 `uid`·`name`과 `processes[]`. 각 프로세스는 `container_id`, `pid`, `process_name`, `runtimes[]`의 `name`·`version`, `endpoints[]`를 가진다. endpoint 항목에는 `value`, `key`, `source`, `endpoint`의 `scheme`·`host`·`port`만 담는다. URL의 경로는 `value`에 유지한다.
+- 선별 출력은 애플리케이션 접속 대상만 포함한다. `kind`, `resource_type`, `namespace`, 상세 증거는 전달하지 않는다. 접속 대상이 없는 프로세스는 선별 목록에서 생략하며, 원래 설정 키를 근거로 API·DB 역할을 단정하지 않는다. 전체 참조와 `kind`·바이트 근거는 상세 보고서에 유지한다.
 - 선별 출력에 schema version, report type, status 또는 peer ID를 추가하지 않는다. Pod·컨테이너 이름은 입력에서 입증되지 않으면 추측하지 않는다.
 
 ## 범위와 제한
