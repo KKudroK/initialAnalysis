@@ -1,4 +1,4 @@
-"""Small per-process communication summaries, projected from the full Pod report."""
+"""Per-process communication candidates, projected from the full Pod report."""
 
 import ipaddress
 import json
@@ -61,7 +61,7 @@ def peer_address(peer, flow_endpoints, remote, bindings, complete_flows):
 
 
 def communication(connection, bindings):
-    """Retain every displayed resource/address candidate and upstream uncertainty."""
+    """Retain resource/address candidates and truncation for further analysis."""
     remote = endpoint(connection.get("remote_endpoint"))
     if (
         connection.get("protocol") not in {"TCP", "UDP"}
@@ -103,31 +103,7 @@ def communication(connection, bindings):
         or peer["candidate_count_is_lower_bound"]
         or any(p["holders_omitted"] for p in matches)
     )
-    ambiguous_flow = bool(flows or flow["candidate_count"]) and not (
-        flow["status"] == "matched"
-        and flow["candidate_count"] == 1
-        and len(flows) == 1
-        and len(flow_endpoints) == 1
-        and flows[0]["lifecycle"] == "active"
-        and not flow["candidates_truncated"]
-    )
-    matched = (
-        peer["status"] == "matched"
-        and len(peers) == 1
-        and peers[0]["pod_uid"] is not None
-        and peers[0]["ip"] is not None
-        and all(p["ownership_status"] == "resolved" for p in matches)
-        and not truncated
-        and not ambiguous_flow
-    )
-    status = (
-        "matched"
-        if matched
-        else "candidate"
-        if matches or peer["candidate_socket_count"] or ambiguous_flow or truncated
-        else "unresolved"
-    )
-    item = {"protocol": connection["protocol"], "peers": peers, "status": status}
+    item = {"protocol": connection["protocol"], "peers": peers}
     if any({"ip": p["ip"], "port": p["port"]} != remote for p in peers):
         item["via"] = remote
     if truncated:
@@ -193,9 +169,6 @@ def build_triage_report(report, details=None):
                     }
                 )
     return {
-        "schema_version": "2.0",
-        "report_type": "pod_communications",
-        "status": report["status"],
         "target_pod": {"name": target["name"], "uid": target["uid"]},
         "processes": processes,
     }

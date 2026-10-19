@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from importlib.metadata import version
 from pathlib import Path
@@ -102,6 +103,7 @@ def analyze(
         },
     }
     initial, raw, exit_code = None, None, 1
+    user_executor, user_future = None, None
     stage = "input"
 
     def record_error(exc):
@@ -117,6 +119,20 @@ def analyze(
 
     try:
         evidence = normalize({}, "unavailable", K8sContext())
+        if has_user:
+            stage = "user_memory"
+            progress("User Memory 분석을 시작합니다. 커널 입력은 별도 분기에서 병렬 처리합니다.")
+            # Kernel-heavy work runs in Pakunoda/Volatility subprocesses. The user
+            # worker only returns evidence; report mutation and output stay here.
+            user_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="user-memory")
+            user_future = user_executor.submit(
+                analyze_inputs,
+                user_cores,
+                poddump_manifests,
+                max_bytes=user_max_bytes,
+                max_findings=user_max_findings,
+            )
+        stage = "input"
         if dump is not None:
             try:
                 if not dump.is_file() or dump.stat().st_size == 0:
@@ -185,26 +201,33 @@ def analyze(
         report["evidence"] = evidence
         stage = "user_memory"
         progress(
-            "ELF Core의 수집된 메모리에서 통신 단서를 추출합니다."
+            "User Memory 분석 결과를 기다린 뒤 커널 증거와 연결합니다."
             if has_user
             else "User Memory 입력이 없어 커널 증거만 분석합니다."
         )
-        report["user_memory"] = analyze_inputs(
-            user_cores,
-            poddump_manifests,
-            max_bytes=user_max_bytes,
-            max_findings=user_max_findings,
-        )
         if has_user:
+            try:
+                report["user_memory"] = user_future.result()
+            except Exception as exc:
+                report["user_memory"] = {
+                    "status": "failed",
+                    "cores": [],
+                    "manifests": [],
+                    "issues": [{"code": "analysis_failed", "message": str(exc)}],
+                }
+                record_error(exc)
+            else:
+                if report["user_memory"]["status"] == "failed":
+                    report["errors"].append(
+                        {
+                            "stage": stage,
+                            "code": "no_readable_cores",
+                            "message": "See user_memory.issues for capture failures",
+                        }
+                    )
             write_json(output / "user-evidence.json", report["user_memory"])
-            if report["user_memory"]["status"] == "failed":
-                report["errors"].append(
-                    {
-                        "stage": stage,
-                        "code": "no_readable_cores",
-                        "message": "See user_memory.issues for capture failures",
-                    }
-                )
+        else:
+            report["user_memory"] = analyze_inputs()
         stage = "correlation"
         links = correlate(report["user_memory"], evidence, raw.get("metadata", {}) if raw else {})
         attempted = has_user and report["kernel_status"] in {"complete", "partial"}
@@ -260,6 +283,10 @@ def analyze(
         report["status"] = "failed"
         record_error(exc)
     finally:
+        if user_executor is not None:
+            # Also join on interruption/failure, before hashing and publishing
+            # artifacts, so no worker survives this analysis invocation.
+            user_executor.shutdown(wait=True, cancel_futures=True)
         if initial is not None:
             try:
                 unchanged = fingerprint(dump) == initial
