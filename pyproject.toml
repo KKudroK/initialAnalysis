@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "k8s-shared-resource-analyzer"
+version = "0.1.0"
+description = "Offline shared-file, mount and memory-object evidence from Kubernetes memory"
+requires-python = ">=3.12"
+dependencies = ["volatility3==2.28.0", "pakunoda==1.0.2", "pyelftools==0.33", "jsonschema>=4,<5"]
+
+[project.scripts]
+k8s-shared-analyze = "k8s_shared_resource.cli:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "ruff>=0.9", "build>=1,<2"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/k8s_shared_resource"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/README.md", "/pyproject.toml", "/docs"]
+
+[tool.ruff]
+target-version = "py312"
+extend-exclude = ["src/k8s_shared_resource/_vendor", "cache", "results", "evaluation"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

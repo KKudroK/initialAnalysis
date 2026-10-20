@@ -1,0 +1,13 @@
+{
+  "origin": "network analyzer vendored docker-memory-analyzer MIT readers",
+  "files": {
+    "cgroups.py": {
+      "source": "../network/src/k8s_network_analyzer/_vendor/docker/_artifacts/cgroups.py",
+      "sha256": "826d98eaddedb57e7df17a5322330bc26cb02967f8e862a7c14c8f4f651493ff"
+    },
+    "core.py": {
+      "source": "../network/src/k8s_network_analyzer/_vendor/docker/_artifacts/core.py",
+      "sha256": "8ff6346a679a4c7425c8180f5609ee930d9a3f043bd7e28bf29800b5b8ce904d"
+    }
+  }
+}
